@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "browser.h"
+#include "resource.h"
 
 namespace fb {
 
@@ -22,9 +23,69 @@ namespace fb {
 		}
 	}
 
+	// libPPUI's dark window themes need Windows 10 1809 or newer and are off under Wine; there a header
+	// (and the search box's drop-down button) would keep its light classic look in dark mode.
+	bool needsOwnDarkDrawing() {
+#ifdef FB_TEST_NO_DARK_THEMES
+		return true;   // test build: draw as under Wine
+#else
+		return !DarkMode::IsSupportedSystem();
+#endif
+	}
+
+	// Header items drawn completely, in the colours of foobar2000's dark headers, for systems without
+	// dark themes (needsOwnDarkDrawing). Returns the custom draw result.
+	LRESULT customDrawDarkHeader(LPNMCUSTOMDRAW cd) {
+		CHeaderCtrl hdr(cd->hdr.hwndFrom);
+		CDCHandle dc(cd->hdc);
+		const COLORREF bk = RGB(0x19, 0x19, 0x19), hot = RGB(0x2B, 0x2B, 0x2B), pressed = RGB(0x36, 0x36, 0x36);
+		const COLORREF text = RGB(0xDE, 0xDE, 0xDE), arrow = RGB(0x9A, 0x9A, 0x9A);
+		switch (cd->dwDrawStage) {
+		case CDDS_PREPAINT: return CDRF_NOTIFYITEMDRAW | CDRF_NOTIFYPOSTPAINT;
+		case CDDS_ITEMPREPAINT: {
+			const CRect rc = cd->rc;
+			dc.FillSolidRect(rc, (cd->uItemState & CDIS_SELECTED) ? pressed : (cd->uItemState & CDIS_HOT) ? hot : bk);
+			wchar_t buf[512] = {};
+			HDITEM it = {}; it.mask = HDI_TEXT | HDI_FORMAT; it.pszText = buf; it.cchTextMax = _countof(buf) - 1;
+			hdr.GetItem((int)cd->dwItemSpec, &it);
+			const int dpi = QueryScreenDPI(hdr);
+			const int pad = MulDiv(6, dpi, 96);
+			CRect tr(rc.left + pad, rc.top, rc.right - pad, rc.bottom);
+			HFONT old = dc.SelectFont(hdr.GetFont());
+			dc.SetBkMode(TRANSPARENT);
+			dc.SetTextColor(text);
+			const int just = it.fmt & HDF_JUSTIFYMASK;
+			dc.DrawText(buf, -1, tr, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX | (just == HDF_RIGHT ? DT_RIGHT : just == HDF_CENTER ? DT_CENTER : DT_LEFT));
+			dc.SelectFont(old);
+			if (it.fmt & (HDF_SORTUP | HDF_SORTDOWN)) {
+				// a small chevron at the top centre, as Windows 10/11 headers show it
+				const int w = std::max(2, MulDiv(4, dpi, 96)), cx = (rc.left + rc.right) / 2, top = rc.top + 1;
+				const bool up = (it.fmt & HDF_SORTUP) != 0;
+				POINT pts[3] = { { cx - w, up ? top + w : top }, { cx, up ? top : top + w }, { cx + w + 1, up ? top + w + 1 : top - 1 } };
+				CPen pen; pen.CreatePen(PS_SOLID, 1, arrow);
+				HPEN op = dc.SelectPen(pen);
+				dc.Polyline(pts, 3);
+				dc.SelectPen(op);
+			}
+			return CDRF_SKIPDEFAULT;
+		}
+		case CDDS_POSTPAINT: {
+			// the empty part right of the last column
+			CRect client; hdr.GetClientRect(client);
+			int right = client.left;
+			for (int i = 0; i < hdr.GetItemCount(); ++i) { CRect r; if (hdr.GetItemRect(i, r)) right = std::max(right, (int)r.right); }
+			if (right < client.right) dc.FillSolidRect(CRect(right, client.top, client.right, client.bottom), bk);
+			paintHeaderDividers(hdr, dc);
+			return CDRF_DODEFAULT;
+		}
+		default: return CDRF_DODEFAULT;
+		}
+	}
+
 	LRESULT CPaneList::OnHeaderDraw(LPNMHDR hdr) {
 		if (hdr->hwndFrom != GetHeaderCtrl().m_hWnd || !GetDarkMode()) { SetMsgHandled(FALSE); return 0; }
 		auto cd = reinterpret_cast<LPNMCUSTOMDRAW>(hdr);
+		if (needsOwnDarkDrawing()) return customDrawDarkHeader(cd);
 		switch (cd->dwDrawStage) {
 		case CDDS_PREPAINT: return CDRF_NOTIFYITEMDRAW | CDRF_NOTIFYPOSTPAINT;
 		case CDDS_ITEMPREPAINT: return DarkMode::CustomDrawHeader(hdr, GetDarkModeParam());   // light label text, as libPPUI does
@@ -156,6 +217,8 @@ namespace fb {
 	}
 
 	void CFacetBrowser::OnDestroy() {
+		m_alive.reset();
+		m_liveFilters.clear();
 		m_selHolder.release();
 		m_focusPane = SIZE_MAX;
 		unregisterListener(this);
@@ -236,6 +299,11 @@ namespace fb {
 		// follow columns, filters and statistics renamed on the Preferences page
 		for (auto& pc : m_cfg.panes) {
 			for (auto& c : pc.columns) c = applyRenames(change.columns, c);
+			if (!pc.sortKey.is_empty()) {
+				ColumnDef def;
+				pc.sortKey = applyRenames(change.columns, pc.sortKey);
+				if (!findColumn(pc.sortKey, def)) { pc.sortKey.reset(); pc.sortColumn = 0; }
+			}
 			// saved widths are keyed by column key too (statistics have their own "stat:" keys)
 			for (auto& w : pc.widths) if (strncmp(w.first, "stat:", 5) && strncmp(w.first, "cstat:", 6)) w.first = applyRenames(change.columns, w.first);
 			// Forget columns removed in Preferences (one is kept, so the pane still has a column). Left in,
@@ -428,6 +496,7 @@ namespace fb {
 				pane.list->focusChanged = [this, i](bool got) { OnPaneFocus(i, got); };
 				CPaneList* list = pane.list.get();
 				pane.list->columnResized = [this, list](int col) { if (col >= 0) PostMessage(WM_FB_COLUMN_RESIZED, (WPARAM)col, (LPARAM)list); };
+				pane.list->columnDragged = [this, i](size_t from, size_t to) { PostMessage(WM_FB_COLUMN_DRAGGED, (WPARAM)i, MAKELPARAM(from, to)); };
 				pane.list->markupText = [this, i](size_t row, size_t col) -> pfc::string8 {
 					if (i >= m_panes.size() || col >= m_panes[i].spec.columns.size() || !m_panes[i].spec.columns[col].markers) return "";
 					pfc::string8 t = CellText(i, row, col);
@@ -441,6 +510,7 @@ namespace fb {
 	// Column that shows the sort indicator: the sorted column, or the column of the sort statistic
 	// when it is displayed; -1 when the sort statistic is hidden.
 	static int sortIndicatorColumn(const PaneConfig& pc, size_t keyColumns) {
+		if (pc.sortsByPattern()) return -1;
 		if (pc.sortStat < 0) return pc.sortColumn;
 		auto it = std::find(pc.stats.begin(), pc.stats.end(), (uint32_t)pc.sortStat);
 		return it == pc.stats.end() ? -1 : (int)(keyColumns + (it - pc.stats.begin()));
@@ -475,7 +545,7 @@ namespace fb {
 		if (!pane.list) return;
 		auto& list = *pane.list;
 		if (list.IsHeaderEnabled()) list.ResetColumns(false);
-		else list.InitializeHeaderCtrlSortable();   // HDS_BUTTONS: without it the header sends no clicks
+		else list.InitializeHeaderCtrl(HDS_FULLDRAG | HDS_BUTTONS | HDS_DRAGDROP);   // HDS_BUTTONS: without it the header sends no clicks; HDS_DRAGDROP: titles can be dragged to reorder the columns
 		for (size_t c = 0; c < cols.size(); ++c) {
 			uint32_t w = 100;
 			if (int saved = SavedWidth(i, c)) w = (uint32_t)saved;
@@ -581,6 +651,15 @@ namespace fb {
 				dc.FillSolidRect(CRect(f.left, f.bottom - w, f.right, f.bottom), line);
 				dc.FillSolidRect(CRect(f.left, f.top, f.left + w, f.bottom), line);
 				dc.FillSolidRect(CRect(f.right - w, f.top, f.right, f.bottom), line);
+			}
+			// A frame around the toolbar too, like other Default UI elements; it shares its line with the panes' frame.
+			if (!m_toolbarRect.IsRectEmpty()) {
+				CRect t = m_toolbarRect; const int w = m_border;
+				if (!m_panes.empty() && !m_frameRect.IsRectEmpty()) { if (m_cfg.toolbarBottom) t.top -= w; else t.bottom += w; }
+				dc.FillSolidRect(CRect(t.left, t.top, t.right, t.top + w), line);
+				dc.FillSolidRect(CRect(t.left, t.bottom - w, t.right, t.bottom), line);
+				dc.FillSolidRect(CRect(t.left, t.top, t.left + w, t.bottom), line);
+				dc.FillSolidRect(CRect(t.right - w, t.top, t.right, t.bottom), line);
 			}
 			// One divider centred in each gap between neighbouring panes.
 			for (size_t i = 0; i + 1 < m_panes.size(); ++i) {
@@ -719,6 +798,50 @@ namespace fb {
 		if (!found) pc.widths.emplace_back(key, w);
 		return 0;
 	}
+
+	LRESULT CFacetBrowser::OnColumnDragged(UINT, WPARAM paneIndex, LPARAM fromTo) {
+		const size_t i = (size_t)paneIndex;
+		if (i >= m_panes.size()) return 0;
+		auto& pc = m_cfg.panes[i];
+		const auto& spec = m_panes[i].spec;
+		const size_t keys = spec.columns.size(), total = keys + pc.stats.size();
+		size_t from = LOWORD(fromTo), to = HIWORD(fromTo);
+		if (from >= total || to >= total) return 0;
+		// the pane's own columns stay in front of its statistics
+		if (from < keys) to = std::min(to, keys - 1);
+		else to = std::max(to, keys);
+		if (from == to) return 0;
+		const bool sortsByColumn = !pc.sortsByPattern() && pc.sortStat < 0;
+		if (from < keys) {
+			std::vector<pfc::string8> order;
+			for (auto& cs : spec.columns) order.push_back(cs.key);
+			std::vector<size_t> perm(keys);
+			for (size_t k = 0; k < keys; ++k) perm[k] = k;
+			const pfc::string8 sorted = sortsByColumn && pc.sortColumn >= 0 && (size_t)pc.sortColumn < keys ? order[pc.sortColumn] : pfc::string8();
+			const pfc::string8 moved = order[from];
+			order.erase(order.begin() + from); order.insert(order.begin() + to, moved);
+			perm.erase(perm.begin() + from); perm.insert(perm.begin() + to, from);
+			// columns the pane couldn't show (none, normally) stay behind the others
+			for (auto& c : pc.columns) if (std::find(order.begin(), order.end(), c) == order.end()) order.push_back(c);
+			pc.columns = order;
+			if (!sorted.is_empty()) pc.sortColumn = (int32_t)(std::find(pc.columns.begin(), pc.columns.end(), sorted) - pc.columns.begin());
+			// selected items are known by their value, whose columns are now in the new order
+			for (auto& s : m_panes[i].selected) s = reorderKey(s, perm);
+		} else {
+			const uint32_t s = pc.stats[from - keys];
+			pc.stats.erase(pc.stats.begin() + (from - keys));
+			pc.stats.insert(pc.stats.begin() + (to - keys), s);
+			if (sortsByColumn && pc.sortColumn >= (int32_t)keys) {
+				const int32_t f = (int32_t)from, t = (int32_t)to;
+				if (pc.sortColumn == f) pc.sortColumn = t;
+				else if (f < pc.sortColumn && pc.sortColumn <= t) pc.sortColumn--;
+				else if (t <= pc.sortColumn && pc.sortColumn < f) pc.sortColumn++;
+			}
+		}
+		CreatePanesKeepSelection();
+		return 0;
+	}
+
 
 	int CFacetBrowser::SplitterAt(CPoint pt) const {
 		for (size_t i = 0; i + 1 < m_panes.size(); ++i) {
@@ -880,6 +1003,24 @@ namespace fb {
 		// the themed combo also draws an inner light ring; cover it so there is one line only
 		CBrush fill; fill.CreateSolidBrush(m_callback->query_std_color(ui_color_background));
 		CRect in = rc; in.DeflateRect(1, 1); dc.FrameRect(in, fill); in.DeflateRect(1, 1); dc.FrameRect(in, fill);
+		if (m_callback->is_dark_mode() && needsOwnDarkDrawing()) {
+			// no dark combo theme (Wine): the drop-down button would stay light, so draw it
+			COMBOBOXINFO info = { sizeof(info) };
+			if (m_searchCombo.SendMessage(CB_GETCOMBOBOXINFO, 0, (LPARAM)&info) && !IsRectEmpty(&info.rcButton)) {
+				const COLORREF bg = m_callback->query_std_color(ui_color_background), tx = m_callback->query_std_color(ui_color_text);
+				CRect b = info.rcButton;
+				dc.FillSolidRect(b, (info.stateButton & STATE_SYSTEM_PRESSED) ? mixColor(bg, tx, 16) : bg);
+				const int dpi = QueryScreenDPI(*this), triH = std::max(2, MulDiv(3, dpi, 96));
+				const int cx = (b.left + b.right) / 2, cy = (b.top + b.bottom) / 2;
+				const COLORREF col = m_searchCombo.IsWindowEnabled() ? tx : mixColor(bg, tx, 45);
+				POINT tri[3] = { { cx - triH, cy - triH / 2 }, { cx + triH + 1, cy - triH / 2 }, { cx, cy + triH / 2 + 1 } };
+				CBrush tb; tb.CreateSolidBrush(col);
+				CPen tp; tp.CreatePen(PS_SOLID, 1, col);
+				HBRUSH ob = dc.SelectBrush(tb); HPEN op = dc.SelectPen(tp);
+				dc.Polygon(tri, 3);
+				dc.SelectBrush(ob); dc.SelectPen(op);
+			}
+		}
 		return r;
 	}
 
@@ -1077,8 +1218,10 @@ namespace fb {
 
 	// ================================================================ data
 
+	// Plain search_filter_manager::create() rejects time-dependent queries (DURING LAST ...) with
+	// "System time operations not available in this context"; create_ex() accepts them.
 	static bool isValidQuery(const char* q) {
-		try { return search_filter_manager::get()->create(q).is_valid(); } catch (...) { return false; }
+		try { return search_filter_manager_v2::get()->create_ex(q, nullptr, search_filter_manager_v2::KFlagSuppressNotify).is_valid(); } catch (...) { return false; }
 	}
 
 	// The query a search box text stands for: the text itself when it is valid query syntax,
@@ -1100,10 +1243,12 @@ namespace fb {
 		return isValidQuery(q) ? q : pfc::string8();
 	}
 
-	static search_filter::ptr makeFilter(const char* text) {
+	// Time-dependent queries (DURING LAST ...) only work when created with create_ex() on the main
+	// thread; changeNotify is called whenever their result changes (e.g. as time passes).
+	static search_filter::ptr makeFilter(const char* text, completion_notify::ptr changeNotify) {
 		pfc::string8 q = searchQuery(text);
 		if (q.is_empty()) return nullptr;
-		try { return search_filter_manager::get()->create(q); } catch (...) {}
+		try { return search_filter_manager_v2::get()->create_ex(q, changeNotify, 0); } catch (...) {}
 		return nullptr;
 	}
 
@@ -1132,10 +1277,14 @@ namespace fb {
 		}
 		else library_manager::get()->get_all_items(tracks);
 
+		m_liveFilters.clear();
+		std::weak_ptr<bool> alive = m_alive;
+		auto notify = fb2k::makeCompletionNotify([this, alive](unsigned) { if (!alive.expired()) ScheduleRebuild(); });
 		auto applyFilter = [&](const char* query) {
 			if (!query || !*query || tracks.get_count() == 0) return;
-			auto f = makeFilter(query);
+			auto f = makeFilter(query, notify);
 			if (f.is_empty()) return;
+			m_liveFilters.push_back(f);
 			pfc::array_t<bool> mask; mask.set_size(tracks.get_count());
 			f->test_multi(tracks, mask.get_ptr());
 			tracks.remove_mask(pfc::bit_array_not(pfc::bit_array_table(mask.get_ptr(), mask.get_size())));
@@ -1199,6 +1348,7 @@ namespace fb {
 		}
 		// 2. The expensive part, grouping, statistics and sorting, is independent per pane: run the
 		//    panes in parallel (it only reads the model).
+		for (size_t i : regrouped) m_model.setSortPattern(i, SortPatternOf(m_cfg.panes[i]));   // formats the tracks only when it changed
 		auto work = [this](size_t i) {
 			auto& p = m_panes[i];
 			const auto& pc = m_cfg.panes[i];
@@ -1207,7 +1357,7 @@ namespace fb {
 			// subitems of a pane depend on the next pane's values, which only change with regrouping
 			const bool wantSub = paneUsesStat(pc, Stat::Subitems);
 			if (wantSub) m_model.computeSubitems(i, p.input, p.items);
-			m_model.sortItems(i, p.items, pc.sortColumn, pc.stats, pc.sortDescending, pc.sortStat);
+			m_model.sortItems(i, p.items, pc.sortColumn, pc.stats, pc.sortDescending, pc.sortStat, pc.sortsByPattern());
 			if (wantSub) p.total.subitems = 0;
 			CountDistinct(i);
 		};
@@ -1372,6 +1522,7 @@ namespace fb {
 		else pc.sortDescending = false;
 		pc.sortColumn = (int32_t)col;
 		pc.sortStat = -1;
+		pc.clearSortPattern();
 		m_model.sortItems(pane, m_panes[pane].items, pc.sortColumn, pc.stats, pc.sortDescending, pc.sortStat);
 		UpdateColumns(pane);
 		Layout();
@@ -1498,6 +1649,52 @@ namespace fb {
 
 	// ================================================================ menus
 
+	namespace {
+		// Header menu > Sort by > Sort by...: asks for a title formatting pattern, like the playlist's Sort by dialog.
+		class CSortByDialog : public CDialogImpl<CSortByDialog> {
+		public:
+			enum { IDD = IDD_SORT_BY };
+			explicit CSortByDialog(const char* pattern) : m_pattern(pattern) {}
+			pfc::string8 m_pattern;
+			BEGIN_MSG_MAP_EX(CSortByDialog)
+				MSG_WM_INITDIALOG(OnInitDialog)
+				COMMAND_ID_HANDLER_EX(IDOK, OnClose)
+				COMMAND_ID_HANDLER_EX(IDCANCEL, OnClose)
+			END_MSG_MAP()
+		private:
+			BOOL OnInitDialog(CWindow, LPARAM) {
+				m_dark.AddDialogWithControls(*this);
+				CWindow edit = GetDlgItem(IDC_SORT_PATTERN);
+				pfc::setWindowText(edit, m_pattern);
+				edit.SendMessage(EM_SETSEL, 0, -1);
+				edit.SetFocus();
+				return FALSE;   // focus set
+			}
+			void OnClose(UINT, int id, CWindow) {
+				if (id == IDOK) {
+					m_pattern = pfc::getWindowText(GetDlgItem(IDC_SORT_PATTERN));
+					pfc::string8 trimmed = m_pattern; trimmed.skip_trailing_char(' ');
+					titleformat_object::ptr script;
+					if (!trimmed.is_empty() && !titleformat_compiler::get()->compile(script, expandMultiValue(trimmed))) {
+						popup_message::g_show(PFC_string_formatter() << "This pattern has an error: " << trimmed, "Sort by", popup_message::icon_error);
+						return;
+					}
+					m_pattern = trimmed;
+				}
+				EndDialog(id);
+			}
+			fb2k::CDarkModeHooks m_dark;
+		};
+	}
+
+	// false when cancelled; an empty pattern means "no pattern"
+	static bool askSortPattern(HWND parent, pfc::string8& pattern) {
+		CSortByDialog dlg(pattern);
+		if (dlg.DoModal(parent) != IDOK) return false;
+		pattern = dlg.m_pattern;
+		return true;
+	}
+
 	enum {
 		CMD_ACTION = 1,                 // + Action
 		CMD_LOGIC_OR = 20, CMD_LOGIC_AND,
@@ -1513,11 +1710,20 @@ namespace fb {
 		CMD_STAT = 300,                 // + Stat
 		CMD_SORT_COL = 400,             // + key column index
 		CMD_SORT_STAT = 450,            // + Stat
-		CMD_SORT_ASC = 500, CMD_SORT_DESC,
+		CMD_SORT_ASC = 500, CMD_SORT_DESC, CMD_SORT_PATTERN,
+		CMD_SORT_OTHER = 320,           // + global column index (columns not in the pane)
 		CMD_CSTAT = 600,                // + custom statistic index
 		CMD_SORT_CSTAT = 800,           // + custom statistic index
 		CMD_CONTEXT = 1000,
 	};
+
+	static const size_t kMaxSortOther = 80;   // columns listed under Sort by that aren't in the pane
+
+	// The pattern a pane sorts by when it sorts by another column or a "Sort by..." pattern; "" otherwise.
+	pfc::string8 CFacetBrowser::SortPatternOf(const PaneConfig& pc) {
+		if (!pc.sortKey.is_empty()) { ColumnDef def; return findColumn(pc.sortKey, def) ? def.pattern : pfc::string8(); }
+		return pc.sortPattern;
+	}
 
 	void CFacetBrowser::BuildHeaderMenu(size_t i, CMenu& menu, CMenuDescriptionHybrid& desc) {
 		const auto& pc = m_cfg.panes[i];
@@ -1530,16 +1736,14 @@ namespace fb {
 			const pfc::string8 key = c < cols.size() ? columnKey(cols, c) : pfc::string8(kFolderColumn);   // same-named columns stay apart
 			mCols.AppendMenu(MF_STRING, CMD_COLUMN + (UINT)c, pfc::stringcvt::string_wide_from_utf8(name));
 			if (has(key)) {
-				if (pc.columns.size() > 1 || !pc.columns.empty()) {
-					if (pc.columns.size() > 1) mCols.CheckMenuItem(CMD_COLUMN + (UINT)c, MF_CHECKED);
-					else mCols.CheckMenuRadioItem(CMD_COLUMN + (UINT)c, CMD_COLUMN + (UINT)c, CMD_COLUMN + (UINT)c, MF_BYCOMMAND);
-				}
+				if (pc.multiColumns) mCols.CheckMenuItem(CMD_COLUMN + (UINT)c, MF_CHECKED);
+				else mCols.CheckMenuRadioItem(CMD_COLUMN + (UINT)c, CMD_COLUMN + (UINT)c, CMD_COLUMN + (UINT)c, MF_BYCOMMAND);
 			}
 			desc.Set(CMD_COLUMN + (UINT)c, PFC_string_formatter() << "Toggles \"" << name << "\" column.");
 		}
 		mCols.AppendMenu(MF_SEPARATOR);
-		mCols.AppendMenu(MF_STRING | (pc.columns.size() > 1 ? MF_CHECKED : 0), CMD_COL_MULTI, L"Multiple columns");
-		desc.Set(CMD_COL_MULTI, "Toggles multiple columns.");
+		mCols.AppendMenu(MF_STRING | (pc.multiColumns ? MF_CHECKED : 0), CMD_COL_MULTI, L"Multiple columns");
+		desc.Set(CMD_COL_MULTI, "Toggles multiple columns: when on, choosing a column adds or removes it instead of replacing the pane's column.");
 		mCols.AppendMenu(MF_STRING | (pc.widths.empty() ? MF_GRAYED : 0), CMD_COL_RESET_WIDTHS, L"Reset column widths");
 		desc.Set(CMD_COL_RESET_WIDTHS, "Forgets the column widths set in this pane; the columns share the width again.");
 		mCols.AppendMenu(MF_SEPARATOR);
@@ -1574,8 +1778,19 @@ namespace fb {
 				mSort.AppendMenu(MF_STRING, CMD_SORT_COL + (UINT)c, pfc::stringcvt::string_wide_from_utf8(name));
 				desc.Set(CMD_SORT_COL + (UINT)c, PFC_string_formatter() << "Sorts this pane by \"" << name << "\".");
 			}
+			// the other defined columns, so a pane can be sorted by a column it doesn't show
+			bool others = false;
+			for (size_t c = 0; c < cols.size() && c < kMaxSortOther; ++c) {
+				const pfc::string8 key = columnKey(cols, c);
+				if (has(key)) continue;
+				if (!others) { mSort.AppendMenu(MF_SEPARATOR); others = true; }
+				mSort.AppendMenu(MF_STRING, CMD_SORT_OTHER + (UINT)c, pfc::stringcvt::string_wide_from_utf8(cols[c].name));
+				desc.Set(CMD_SORT_OTHER + (UINT)c, PFC_string_formatter() << "Sorts this pane by the \"" << cols[c].name << "\" column (" << cols[c].pattern << "), without showing it.");
+				if (pc.sortKey == key) current = CMD_SORT_OTHER + (UINT)c;
+			}
 			auto statCmd = [](uint32_t s) { return isCustomStat(s) ? CMD_SORT_CSTAT + (UINT)(s - kCustomStatBase) : CMD_SORT_STAT + (UINT)s; };
-			if (pc.sortStat >= 0) current = statCmd((uint32_t)pc.sortStat);
+			if (pc.sortsByPattern()) { if (pc.sortKey.is_empty()) current = CMD_SORT_PATTERN; }
+			else if (pc.sortStat >= 0) current = statCmd((uint32_t)pc.sortStat);
 			else if (pc.sortColumn >= 0 && pc.sortColumn < (int)keys) current = CMD_SORT_COL + (UINT)pc.sortColumn;
 			else if (pc.sortColumn >= (int)keys && pc.sortColumn - keys < pc.stats.size()) current = statCmd(pc.stats[pc.sortColumn - keys]);
 			mSort.AppendMenu(MF_SEPARATOR);
@@ -1589,6 +1804,10 @@ namespace fb {
 				mSort.AppendMenu(MF_STRING, CMD_SORT_CSTAT + (UINT)k, pfc::stringcvt::string_wide_from_utf8(customs[k].name));
 				desc.Set(CMD_SORT_CSTAT + (UINT)k, PFC_string_formatter() << "Sorts this pane by the \"" << customs[k].name << "\" custom statistic, even when it is not displayed.");
 			}
+			mSort.AppendMenu(MF_SEPARATOR);
+			mSort.AppendMenu(MF_STRING, CMD_SORT_PATTERN, L"Sort by...");
+			desc.Set(CMD_SORT_PATTERN, pc.sortPattern.is_empty() ? pfc::string8("Sorts this pane by a title formatting pattern you enter.")
+				: pfc::string8(PFC_string_formatter() << "Sorts this pane by a title formatting pattern you enter (now " << pc.sortPattern << ")."));
 			if (current) mSort.CheckMenuRadioItem(current, current, current, MF_BYCOMMAND);
 			mSort.AppendMenu(MF_SEPARATOR);
 			mSort.AppendMenu(MF_STRING, CMD_SORT_ASC, L"Ascending");
@@ -1631,36 +1850,44 @@ namespace fb {
 		// change, point it at the same column (by name) or the same statistic again.
 		const std::vector<pfc::string8> oldColumns = pc.columns;
 		auto keepSort = [&] {
-			if (pc.sortStat >= 0) return;
+			if (!pc.sortKey.is_empty()) {
+				// sorted by a column that wasn't in the pane: once it is, it's simply the sort column
+				auto it = std::find(pc.columns.begin(), pc.columns.end(), pc.sortKey);
+				if (it != pc.columns.end()) { pc.sortColumn = (int32_t)(it - pc.columns.begin()); pc.sortStat = -1; pc.clearSortPattern(); }
+				return;
+			}
+			if (pc.sortsByPattern() || pc.sortStat >= 0) return;
 			const int oldKeys = (int)oldColumns.size();
 			if (pc.sortColumn >= oldKeys) {
 				const size_t k = (size_t)(pc.sortColumn - oldKeys);
 				pc.sortColumn = k < pc.stats.size() ? (int32_t)(pc.columns.size() + k) : 0;
 			} else if (pc.sortColumn >= 0) {
 				auto it = std::find(pc.columns.begin(), pc.columns.end(), oldColumns[pc.sortColumn]);
-				pc.sortColumn = it != pc.columns.end() ? (int32_t)(it - pc.columns.begin()) : 0;
+				if (it != pc.columns.end()) pc.sortColumn = (int32_t)(it - pc.columns.begin());
+				else {
+					// the sort column was taken out of a multi-column pane: keep sorting by it (still under
+					// Sort by); a pane whose one column was replaced sorts by the new column
+					if (pc.multiColumns && oldColumns[pc.sortColumn] != kFolderColumn) pc.sortKey = oldColumns[pc.sortColumn];
+					pc.sortColumn = 0;
+				}
 			} else pc.sortColumn = 0;
 		};
 		if (cmd >= CMD_COLUMN && cmd <= CMD_COLUMN + (int)cols.size()) {
 			size_t c = (size_t)(cmd - CMD_COLUMN);
 			const pfc::string8 key = c < cols.size() ? columnKey(cols, c) : pfc::string8(kFolderColumn);
 			auto it = std::find(pc.columns.begin(), pc.columns.end(), key);
-			if (pc.columns.size() > 1) {   // multiple columns: toggle
-				if (it != pc.columns.end()) pc.columns.erase(it); else pc.columns.push_back(key);
+			if (pc.multiColumns) {   // toggle; a pane keeps at least one column
+				if (it == pc.columns.end()) pc.columns.push_back(key);
+				else if (pc.columns.size() > 1) pc.columns.erase(it);
+				else return false;
 			} else {
 				pc.columns.assign(1, key);
 			}
 			keepSort();
 		} else if (cmd == CMD_COL_MULTI) {
-			if (pc.columns.size() > 1) pc.columns.resize(1);
-			else {
-				// switch on multiple columns by adding the next column after the current one
-				pfc::string8 next = kFolderColumn;
-				for (size_t c = 0; c < cols.size(); ++c) if (columnKey(cols, c) == pc.columns[0] && c + 1 < cols.size()) next = columnKey(cols, c + 1);
-				if (next == pc.columns[0]) next = cols.empty() ? pfc::string8(kFolderColumn) : columnKey(cols, 0);
-				pc.columns.push_back(next);
-			}
-			keepSort();
+			// a setting of its own: it stays on with one column, and turning it on adds no column
+			pc.multiColumns = !pc.multiColumns;
+			if (!pc.multiColumns && pc.columns.size() > 1) { pc.columns.resize(1); keepSort(); }
 		} else if (cmd == CMD_COL_RESET_WIDTHS) {
 			pc.widths.clear();
 		} else if (cmd == CMD_COL_PREFS) {
@@ -1681,7 +1908,20 @@ namespace fb {
 		} else if (cmd >= CMD_SORT_COL && cmd < CMD_SORT_COL + (int)pc.columns.size()) {
 			pc.sortColumn = cmd - CMD_SORT_COL;
 			pc.sortStat = -1;
+			pc.clearSortPattern();
+		} else if (cmd >= CMD_SORT_OTHER && cmd < CMD_SORT_OTHER + (int)kMaxSortOther && (size_t)(cmd - CMD_SORT_OTHER) < cols.size()) {
+			pc.clearSortPattern();
+			pc.sortKey = columnKey(cols, (size_t)(cmd - CMD_SORT_OTHER));
+			keepSort();   // in case it is one of the pane's columns after all
+		} else if (cmd == CMD_SORT_PATTERN) {
+			pfc::string8 pattern = SortPatternOf(pc);
+			if (pattern.is_empty() && !m_panes[i].spec.columns.empty()) pattern = m_panes[i].spec.columns[0].pattern;
+			if (!askSortPattern(*this, pattern)) return false;
+			pc.clearSortPattern();
+			if (!pattern.is_empty()) pc.sortPattern = pattern;
+			else { pc.sortColumn = 0; pc.sortStat = -1; }
 		} else if ((cmd >= CMD_SORT_STAT && cmd < CMD_SORT_STAT + (int)Stat::Count) || (cmd >= CMD_SORT_CSTAT && cmd < CMD_SORT_CSTAT + (int)kMaxCustomStats)) {
+			pc.clearSortPattern();
 			const uint32_t s = cmd >= CMD_SORT_CSTAT ? kCustomStatBase + (uint32_t)(cmd - CMD_SORT_CSTAT) : (uint32_t)(cmd - CMD_SORT_STAT);
 			auto it = std::find(pc.stats.begin(), pc.stats.end(), s);
 			if (it != pc.stats.end()) { pc.sortColumn = (int32_t)(pc.columns.size() + (it - pc.stats.begin())); pc.sortStat = -1; }
@@ -2314,7 +2554,12 @@ namespace fb {
 				if (std::find(values.begin(), values.end(), it.valueId) == values.end()) continue;
 				if (!best || it.count < best->count) { best = &it; bestRow = r; }
 			}
-			if (!best) break;
+			if (!best) {
+				// no entry for the track here (e.g. an empty value, which isn't listed): All keeps it in the
+				// panes to the right, so they can still show it
+				if (!p.selected.empty()) { p.selected.clear(); Cascade(i, false); RefreshPaneUI(i); }
+				continue;
+			}
 			p.selected = { m_model.valueKey(i, best->valueId) };
 			Cascade(i, false);
 			RefreshPaneUI(i);

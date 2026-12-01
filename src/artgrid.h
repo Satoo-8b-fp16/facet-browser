@@ -17,6 +17,7 @@ namespace fb {
 		virtual void artAction(size_t idx) = 0;
 		virtual void artContextMenu(HWND wnd, CPoint pt, bool onHeader) = 0;
 		virtual void artHeaderClick(size_t column) = 0;
+		virtual void artHeaderDrag(size_t, size_t) {}           // a column title was dragged from one position to another
 		virtual ui_element_instance_callback::ptr artCallback() = 0;
 		virtual bool artKeyDown(UINT) { return false; }       // true: key handled by the host (pane shortcuts)
 		virtual void artFocusChanged(bool) {}                 // the grid got (true) or lost (false) the keyboard focus
@@ -53,6 +54,7 @@ namespace fb {
 			MSG_WM_MOUSELEAVE(OnMouseLeave)
 			NOTIFY_CODE_HANDLER_EX(TTN_GETDISPINFO, OnTipGetDispInfo)
 			NOTIFY_CODE_HANDLER_EX(HDN_ITEMCLICK, OnHeaderClick)
+			NOTIFY_CODE_HANDLER_EX(HDN_ENDDRAG, OnHeaderEndDrag)
 			NOTIFY_CODE_HANDLER_EX(NM_CUSTOMDRAW, OnHeaderCustomDraw)
 			MESSAGE_HANDLER_EX(WM_ART_LOADED, OnArtLoaded)
 		END_MSG_MAP()
@@ -115,6 +117,7 @@ namespace fb {
 		void OnSetFocus(CWindow) { Invalidate(); m_host->artFocusChanged(true); }
 		void OnKillFocus(CWindow) { Invalidate(); m_host->artFocusChanged(false); }
 		LRESULT OnHeaderClick(LPNMHDR hdr);
+		LRESULT OnHeaderEndDrag(LPNMHDR hdr);
 		LRESULT OnHeaderCustomDraw(LPNMHDR hdr);
 		LRESULT OnArtLoaded(UINT, WPARAM, LPARAM);
 

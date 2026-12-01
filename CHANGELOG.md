@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.2.0 (2026-12-01)
+
+Settings from 1.1.0 carry over.
+
+### New
+
+- Column titles can be dragged to change the order of the columns (statistics stay after the
+  pane's own columns)
+- *Sort by* lists every defined column, not only the pane's own, so a pane can be sorted by a
+  column it doesn't show (no more hidden sorting columns)
+- *Sort by › Sort by...* sorts a pane by any title formatting pattern, like the playlist's *Sort by*
+  dialog
+
+### Changed
+
+- *Multiple columns* is a setting of its own: it stays on when the pane is down to one column, and
+  turning it on no longer adds a column
+- Tracks with an empty value (e.g. no album in a `[%album%]` column) are no longer listed or
+  counted as a blank item, as in Facets; they still reach the panes to the right
+- The toolbar has a frame like other Default UI elements
+- *Show now playing* carries on past a pane where the playing track has no entry
+
+### Fixed
+
+- Filters and searches using `DURING LAST` (e.g. *Recently added*, `%added% DURING LAST 1 WEEK`)
+  found nothing. They now work and stay current as time passes
+- Dim/highlight markers around a multi-value field (`<<<%<album artist>%>>>`) only applied to the
+  first value, so an artist could be listed twice, dimmed and not dimmed
+- Under Wine, column headers and the search box's drop-down button were light in dark mode
+
 ## 1.1.0 (2026-11-27)
 
 Settings from 1.0.3 carry over.

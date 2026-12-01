@@ -32,11 +32,17 @@ its left. Right-click a pane's column header for the header menu.
 You can edit these and add your own in [Preferences](preferences#columns).
 **Columns › Preferences** opens that page.
 
+Tracks whose value is empty, for example tracks without an album in a `[%album%]` column, aren't
+listed in that pane, as in Facets. They still reach the panes to the right.
+
 ### Multiple columns
 
 Normally, picking a column replaces the pane's column. Tick **Columns › Multiple columns** to
-show several columns side by side, for example *Album artist* and *Album*. The pane then lists
-each unique combination. The summary item shows its *All (n ...)* label in every column, each
+show several columns side by side, for example *Album artist* and *Album*: picking a column then
+adds it, or takes it out again. The setting stays on even when the pane is down to one column.
+The pane lists each unique combination.
+
+To change the order of the columns, drag a column title to its new place. The summary item shows its *All (n ...)* label in every column, each
 counting that column's own values, so it stays visible even when you shrink the first column to
 nothing (handy for a hidden sorting column).
 
@@ -69,6 +75,9 @@ As in foobar2000's playlist view, text between `<` and `>` is drawn dimmed and t
 `>` and `<` highlighted. Repeat them for a stronger effect (`<<<very dim>>>`). The markers are
 ignored when sorting, so the group entries above sort among the values they stand for.
 
+Markers around a multi-value field, like `<<<%<album artist>%>>>`, apply to each value, so every
+artist is listed once, dimmed.
+
 ## Folder column
 
 The **Folder** column shows one folder level per pane, starting from your Media Library folders.
@@ -89,7 +98,8 @@ Jazz >        | Radiohead >      | 1975 - Wish You Were... | 02 Breathe
 *Header menu › Statistics* adds number columns such as Items, Duration or Rating, calculated over
 each row's tracks. See [Statistics](statistics) for the full list.
 
-Click a column title to sort by it; click again to reverse the order.
+Click a column title to sort by it; click again to reverse the order. Drag a title to move the
+column; statistics stay after the pane's own columns.
 
 Drag the line between two column titles to change a column's width. The pane remembers it;
 columns you haven't resized share the space left over. *Header menu › Columns › Reset column
@@ -99,9 +109,14 @@ widths* goes back to automatic widths.
 
 *Header menu › Sort by* sorts the pane by:
 
-- any of its columns, or
+- any of its columns,
+- **any other column you have defined**, without showing it. For example, sort albums by a
+  column `%album artist% %date%`, so you don't need a hidden sorting column,
 - **any statistic, even one that isn't shown**. For example, sort albums by *Last added* without
-  showing the date.
+  showing the date, or
+- **Sort by...**: a title formatting pattern you type in, as in the playlist's *Sort by* dialog.
+
+When the pattern or other column gives a row's tracks different values, the lowest one counts.
 
 Pick **Ascending** or **Descending** at the bottom of the menu. Descending puts the newest dates
 first. Text is sorted naturally, so *Disc 2* comes before *Disc 10*.

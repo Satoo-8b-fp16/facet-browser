@@ -37,9 +37,21 @@ BEGIN
     LTEXT           "",IDC_HELP_LIST,124,66,201,100
 END
 
+// Header menu > Sort by > Sort by...: a title formatting pattern to sort a pane by.
+IDD_SORT_BY DIALOGEX 0, 0, 280, 62
+STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Sort by"
+FONT 9, "Segoe UI", 400, 0, 0x1
+BEGIN
+    LTEXT           "Sort this pane by (title formatting, e.g. %album artist% %date%):",IDC_SORT_LABEL,7,7,266,9
+    EDITTEXT        IDC_SORT_PATTERN,7,19,266,13,ES_AUTOHSCROLL
+    DEFPUSHBUTTON   "OK",IDOK,169,41,50,14
+    PUSHBUTTON      "Cancel",IDCANCEL,223,41,50,14
+END
+
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 1,1,0,0
- PRODUCTVERSION 1,1,0,0
+ FILEVERSION 1,2,0,0
+ PRODUCTVERSION 1,2,0,0
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0x0L
  FILEOS 0x40004L
@@ -52,12 +64,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Faris Aljanubi"
             VALUE "FileDescription", "Facet Browser - foobar2000 component"
-            VALUE "FileVersion", "1.1.0"
+            VALUE "FileVersion", "1.2.0"
             VALUE "InternalName", "foo_facet_browser"
             VALUE "LegalCopyright", "\xa9 2026 Faris Aljanubi"
             VALUE "OriginalFilename", "foo_facet_browser.dll"
             VALUE "ProductName", "Facet Browser"
-            VALUE "ProductVersion", "1.1.0"
+            VALUE "ProductVersion", "1.2.0"
         END
     END
     BLOCK "VarFileInfo"

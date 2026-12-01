@@ -63,8 +63,12 @@ namespace fb {
 		std::vector<FacetItem> group(size_t pane, const std::vector<uint32_t>& input) const;
 		FacetItem totals(size_t pane, const std::vector<uint32_t>& input) const;
 		void computeSubitems(size_t pane, const std::vector<uint32_t>& input, std::vector<FacetItem>& items) const;
-		// sortStat >= 0 sorts by that Stat and ignores column
-		void sortItems(size_t pane, std::vector<FacetItem>& items, int column, const std::vector<uint32_t>& stats, bool descending, int sortStat = -1) const;
+		// sortStat >= 0 sorts by that Stat and ignores column; byPattern sorts by the pane's sort pattern
+		// (setSortPattern) and ignores both
+		void sortItems(size_t pane, std::vector<FacetItem>& items, int column, const std::vector<uint32_t>& stats, bool descending, int sortStat = -1, bool byPattern = false) const;
+		// A title formatting pattern a pane can be sorted by (each item by the lowest value among its
+		// tracks); formats every track when it changes. "" for none. Call from the UI thread.
+		void setSortPattern(size_t pane, const char* pattern);
 		std::vector<uint32_t> filter(size_t pane, const std::vector<uint32_t>& input, const std::vector<uint32_t>& ids, bool andLogic) const;
 		// per value id: whether any of these tracks has it in this pane
 		std::vector<char> presentValues(size_t pane, const std::vector<uint32_t>& input) const;
@@ -100,6 +104,9 @@ namespace fb {
 			std::vector<uint32_t> offsets, ids;              // per track: value ids
 			std::vector<char> deeper;                        // per track: has folders below this pane's level
 			std::vector<char> markers;                       // per column: values carry dim/highlight markers
+			pfc::string8 sortPattern;                        // setSortPattern
+			bool patternReady = false;
+			std::vector<std::wstring> patternKeys;           // per value id: its sort pattern key
 		};
 		uint32_t intern(PaneValues& p, const std::vector<pfc::string8>& parts);
 		uint32_t internNew(PaneValues& p, const std::string& key, const std::vector<pfc::string8>& parts);
@@ -129,6 +136,8 @@ namespace fb {
 	// Whether a pattern writes literal < or > (Default UI dim/highlight markers), not counting %<field>%.
 	bool patternHasMarkers(const char* pattern);
 	pfc::string8 stripMarkers(const char* s);
+	// A multi-column value key with its columns in a new order: column k of the result is order[k] of the key.
+	pfc::string8 reorderKey(const char* key, const std::vector<size_t>& order);
 	// A track's path up to and including its folder at this Folder-column level ("F:\Music\Rock\"), or "".
 	pfc::string8 folderPrefix(const metadb_handle_ptr& h, uint32_t depth);
 	extern const char kValueSep;

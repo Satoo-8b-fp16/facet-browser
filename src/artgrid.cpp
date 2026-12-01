@@ -1,7 +1,7 @@
 #include "stdafx.h"
 #include "artgrid.h"
 
-namespace fb { void paintHeaderDividers(HWND header, HDC dc); }   // browser.cpp
+namespace fb { void paintHeaderDividers(HWND header, HDC dc); bool needsOwnDarkDrawing(); LRESULT customDrawDarkHeader(LPNMCUSTOMDRAW cd); }   // browser.cpp
 
 #pragma comment(lib, "windowscodecs.lib")
 #pragma comment(lib, "msimg32.lib")
@@ -25,7 +25,7 @@ namespace fb {
 	}
 
 	int CArtGrid::OnCreate(LPCREATESTRUCT) {
-		m_header.Create(*this, NULL, nullptr, WS_CHILD | WS_VISIBLE | HDS_BUTTONS | HDS_FULLDRAG | HDS_HORZ, 0);
+		m_header.Create(*this, NULL, nullptr, WS_CHILD | WS_VISIBLE | HDS_BUTTONS | HDS_FULLDRAG | HDS_DRAGDROP | HDS_HORZ, 0);
 		m_workerArtId = artGuid(m_artType);
 		StartWorker();
 		return 0;
@@ -660,6 +660,10 @@ namespace fb {
 		// background, the label colour has to be supplied here.
 		if (hdr->hwndFrom != m_header.m_hWnd) { SetMsgHandled(FALSE); return 0; }
 		auto nmcd = reinterpret_cast<LPNMCUSTOMDRAW>(hdr);
+		{
+			auto cb = m_host->artCallback();
+			if (cb.is_valid() && cb->is_dark_mode() && needsOwnDarkDrawing()) return customDrawDarkHeader(nmcd);
+		}
 		switch (nmcd->dwDrawStage) {
 		case CDDS_PREPAINT: return CDRF_NOTIFYITEMDRAW | CDRF_NOTIFYPOSTPAINT;
 		case CDDS_ITEMPREPAINT: ::SetTextColor(nmcd->hdc, Color(COLOR_WINDOWTEXT)); return CDRF_DODEFAULT;
@@ -670,6 +674,15 @@ namespace fb {
 		}
 		default: return CDRF_DODEFAULT;
 		}
+	}
+
+	// The header doesn't reorder its columns itself (TRUE): the host rebuilds the pane in the new order.
+	LRESULT CArtGrid::OnHeaderEndDrag(LPNMHDR hdr) {
+		auto info = reinterpret_cast<NMHEADER*>(hdr);
+		const int count = m_header.GetItemCount();
+		if (info->pitem && info->iItem >= 0 && info->pitem->iOrder >= 0 && info->iItem < count && info->pitem->iOrder < count && info->iItem != info->pitem->iOrder)
+			m_host->artHeaderDrag((size_t)info->iItem, (size_t)info->pitem->iOrder);
+		return TRUE;
 	}
 
 	LRESULT CArtGrid::OnHeaderClick(LPNMHDR hdr) {

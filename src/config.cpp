@@ -4,7 +4,7 @@
 
 namespace fb {
 
-	static const uint32_t kConfigVersion = 5;   // 3: + PaneConfig::sortStat; 4: + PaneConfig::widths, actionOnSelect; 5: custom stats, artScale, toolbarItems
+	static const uint32_t kConfigVersion = 6;   // 3: + PaneConfig::sortStat; 4: + PaneConfig::widths, actionOnSelect; 5: custom stats, artScale, toolbarItems; 6: multiColumns, sortKey, sortPattern
 	const uint32_t BrowserConfig::kVersion = kConfigVersion;
 
 	const char* statName(Stat s) {
@@ -121,6 +121,7 @@ namespace fb {
 		out << (uint32_t)p.widths.size();
 		for (auto& w : p.widths) out << w.first << w.second;
 		out << p.artScale << (customSort ? statLabel((uint32_t)p.sortStat) : pfc::string8());
+		out << p.multiColumns << p.sortKey << p.sortPattern;
 	}
 
 	PaneConfig BrowserConfig::readPane(stream_reader_formatter<>& in, uint32_t version) {
@@ -153,6 +154,8 @@ namespace fb {
 			uint32_t id;
 			if (p.sortStat == kCustomSortMarker) p.sortStat = customStatId(sortName, id) ? (int32_t)id : -1;
 		}
+		if (version >= 6) in >> p.multiColumns >> p.sortKey >> p.sortPattern;
+		else p.multiColumns = p.columns.size() > 1;   // it used to follow the number of columns
 		const bool customSort = p.sortStat >= (int32_t)kCustomStatBase;
 		if (!customSort && (p.sortStat >= (int32_t)Stat::Count || p.sortStat == (int32_t)Stat::Index)) p.sortStat = -1;
 		if (p.sortStat < -1) p.sortStat = -1;
@@ -162,6 +165,7 @@ namespace fb {
 		p.artType = (ArtType)(a <= 3 ? a : 0);
 		if (p.weight == 0) p.weight = 1000;
 		if (p.columns.empty()) p.columns.push_back("Genre");
+		if (!p.multiColumns && p.columns.size() > 1) p.multiColumns = true;
 		return p;
 	}
 

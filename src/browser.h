@@ -18,6 +18,7 @@ namespace fb {
 		std::function<void(int)> columnResized;      // the user dragged or double-clicked a column divider
 		std::function<pfc::string8(size_t, size_t)> markupText;   // cell text with dim/highlight markers, or "" to draw normally
 		std::function<void(bool)> focusChanged;      // got (true) or lost (false) the keyboard focus
+		std::function<void(size_t, size_t)> columnDragged;   // a column title was dragged from one position to another
 		typedef CListControlFb2kColorsUIElem<CListControlOwnerData> TBase;
 		BEGIN_MSG_MAP_EX(CPaneList)
 			MSG_WM_NCHITTEST(OnNcHitTest)
@@ -46,10 +47,17 @@ namespace fb {
 			return 0;
 		}
 		void RenderMarkup(const pfc::string8& text, size_t subItem, const CRect& rc, CDCHandle dc);
+		// The header doesn't reorder its columns itself: the pane is rebuilt with its columns in the new order.
+		bool OnColumnHeaderDrag(t_size index, t_size newOrder) override {
+			if (columnDragged && index < GetColumnCount() && newOrder < GetColumnCount() && index != newOrder) columnDragged(index, newOrder);
+			return true;   // HDN_ENDDRAG returns TRUE: the header keeps its order
+		}
 	};
 
 	// Repaints the dividers between column titles in foobar2000's dark frame colour (#646464).
 	void paintHeaderDividers(HWND header, HDC dc);
+	bool needsOwnDarkDrawing();                    // no dark window themes (Wine)
+	LRESULT customDrawDarkHeader(LPNMCUSTOMDRAW cd);   // dark header items drawn by us, for those systems
 
 	class CFacetBrowser :
 		public CWindowImpl<CFacetBrowser>,
@@ -104,6 +112,7 @@ namespace fb {
 			MSG_WM_CTLCOLORLISTBOX(OnCtlColorListBox)
 			MESSAGE_HANDLER_EX(WM_FB_PANE_COMMAND, OnPaneCommand)
 			MESSAGE_HANDLER_EX(WM_FB_COLUMN_RESIZED, OnColumnResized)
+			MESSAGE_HANDLER_EX(WM_FB_COLUMN_DRAGGED, OnColumnDragged)
 			COMMAND_HANDLER_EX(IDC_SOURCE, BN_CLICKED, OnSourceButton)
 			COMMAND_HANDLER_EX(IDC_FILTER, BN_CLICKED, OnFilterButton)
 			COMMAND_HANDLER_EX(IDC_ACTION, BN_CLICKED, OnActionButton)
@@ -130,6 +139,10 @@ namespace fb {
 		// A column divider was dragged (wParam: column, lParam: the pane's list); read the width once libPPUI has applied it.
 		enum { WM_FB_COLUMN_RESIZED = WM_APP + 43 };
 		LRESULT OnColumnResized(UINT, WPARAM col, LPARAM list);
+		// A column title was dragged to a new place (wParam: pane, lParam: MAKELPARAM(from, to)); posted, so
+		// the panes are rebuilt after the header's own notification has returned.
+		enum { WM_FB_COLUMN_DRAGGED = WM_APP + 44 };
+		LRESULT OnColumnDragged(UINT, WPARAM pane, LPARAM fromTo);
 		static pfc::string8 WidthKey(const PaneConfig& pc, const PaneSpec& spec, size_t col);
 		int SavedWidth(size_t pane, size_t col) const;   // pixels at the list's DPI, 0 = not set
 		bool PaneKeyDown(size_t pane, UINT ch);
@@ -146,6 +159,7 @@ namespace fb {
 			void artAction(size_t) override { if (!dead) owner->RunItemAction(pane); }
 			void artContextMenu(HWND w, CPoint pt, bool onHeader) override { if (!dead) owner->ShowPaneMenu(pane, w, pt, onHeader); }
 			void artHeaderClick(size_t col) override { if (!dead) owner->OnHeaderClick(pane, col); }
+			void artHeaderDrag(size_t from, size_t to) override { if (!dead) owner->PostMessage(WM_FB_COLUMN_DRAGGED, (WPARAM)pane, MAKELPARAM(from, to)); }
 			ui_element_instance_callback::ptr artCallback() override { return owner->m_callback; }
 			bool artKeyDown(UINT ch) override { return !dead && owner->PaneKeyDown(pane, ch); }
 			void artZoom(int steps) override { if (!dead) owner->ZoomArt(pane, steps); }
@@ -314,6 +328,11 @@ namespace fb {
 		void on_playlist_switch() override { if (m_cfg.source != Source::Library && !m_sending) ScheduleRebuild(); }
 		void PlaylistChanged() { if (EffectiveSource() == Source::Playlist && !m_sending) ScheduleRebuild(); }
 		void ScheduleRebuild() { if (m_hWnd) SetTimer(TIMER_REBUILD, 400); }
+		static pfc::string8 SortPatternOf(const PaneConfig& pc);
+		// Filters and search of the current source, kept alive so time-dependent queries (DURING LAST ...)
+		// can tell us when their result changes; m_alive lets their callback ignore a closed panel.
+		std::vector<search_filter::ptr> m_liveFilters;
+		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 		void globalsChanged(const GlobalsChange& change) override;
 		void CreatePanesKeepSelection();
 		bool m_modelHasCreated = false;   // the model was built with file creation times

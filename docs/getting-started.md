@@ -53,7 +53,7 @@ Right-click a pane's **column header** to open the header menu:
 | **Show now playing** | Select the playing track in every pane |
 | **Columns** | Pick what the pane lists: Genre, Artist, Album, Folder... |
 | **Statistics** | Add number columns: Items, Duration, Rating... |
-| **Sort by** | Sort by any column or statistic, ascending or descending |
+| **Sort by** | Sort by any column, statistic or pattern, ascending or descending |
 | **Display** | List or album art, summary item on/off, art type |
 | **Selection logic** | OR or AND when several items are selected |
 | **Pane** | Insert, remove, cut, copy and paste panes |

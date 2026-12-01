@@ -77,19 +77,50 @@ namespace fb {
 		return out;
 	}
 
-	static std::vector<pfc::string8> splitValues(const char* s) {
+	// A value that is empty, or only dim/highlight markers in a column that uses them: not listed.
+	static bool isBlank(const char* s, size_t len, bool markers) {
+		if (!markers) return len == 0;
+		for (size_t i = 0; i < len; ++i) if (s[i] != '<' && s[i] != '>') return false;
+		return true;
+	}
+
+	// The values of a multi-value result. markers: the column uses dim/highlight markers. A pattern like
+	// <<<%<album artist>%>>> puts the markers around all values at once ("<<<A", "B>>>"), so each value
+	// gets the markers that apply to it on its own ("<<<A>>>", "<<<B>>>"); then a value looks the same,
+	// and is one item, whether it comes first or second on a track.
+	static std::vector<pfc::string8> splitValues(const char* s, bool markers = false) {
 		std::vector<pfc::string8> out;
+		int level = 0;   // markers: dim (< 0) or highlight (> 0) level reached by the values before
 		const char* start = s;
 		for (const char* c = s;; ++c) {
 			if (*c == kValueSep || *c == 0) {
 				if (c > start) {
 					pfc::string8 v(start, c - start);
-					if (std::find(out.begin(), out.end(), v) == out.end()) out.push_back(v);
+					if (markers) {
+						pfc::string8 w;
+						for (int k = 0; k < -level; ++k) w.add_byte('<');
+						for (int k = 0; k < level; ++k) w.add_byte('>');
+						w << v;
+						for (const char* x = v.c_str(); *x; ++x) { if (*x == '<') level--; else if (*x == '>') level++; }
+						for (int k = 0; k < -level; ++k) w.add_byte('>');
+						for (int k = 0; k < level; ++k) w.add_byte('<');
+						v = w;
+					}
+					if (!isBlank(v.c_str(), v.length(), markers) && std::find(out.begin(), out.end(), v) == out.end()) out.push_back(v);
 				}
 				if (*c == 0) break;
 				start = c + 1;
 			}
 		}
+		return out;
+	}
+
+	pfc::string8 reorderKey(const char* key, const std::vector<size_t>& order) {
+		std::vector<pfc::string8> parts(1);
+		for (const char* c = key; *c; ++c) { if (*c == kPartSep) parts.emplace_back(); else parts.back().add_byte(*c); }
+		if (parts.size() != order.size()) return key;
+		pfc::string8 out;
+		for (size_t k = 0; k < order.size(); ++k) { if (k) out.add_byte(kPartSep); out << parts[order[k]]; }
 		return out;
 	}
 
@@ -333,6 +364,10 @@ namespace fb {
 			}
 			if (missing) continue;
 			if (!multi) {
+				// tracks with an empty value (e.g. [%album%] without an album) are left out, as in Facets
+				bool blank = true;
+				for (size_t c = 0; c < nc && blank; ++c) blank = !spec.columns[c].folder && isBlank(one[c], oneLen[c], spec.columns[c].markers);
+				if (blank) continue;
 				// the common case: one value per column, so exactly one item
 				key.clear();
 				for (size_t c = 0; c < nc; ++c) { if (c) key.push_back(kPartSep); key.append(one[c], oneLen[c]); }
@@ -351,7 +386,7 @@ namespace fb {
 			for (size_t c = 0; c < nc; ++c) {
 				if (spec.columns[c].folder) perCol[c].emplace_back(one[c], oneLen[c]);
 				else {
-					perCol[c] = splitValues((*byColumn[c])[t]);
+					perCol[c] = splitValues((*byColumn[c])[t], spec.columns[c].markers);
 					if (perCol[c].empty()) perCol[c].push_back("");
 				}
 			}
@@ -365,6 +400,9 @@ namespace fb {
 				combos.swap(next);
 			}
 			for (auto& combo : combos) {
+				bool blank = true;
+				for (size_t c = 0; c < nc && blank; ++c) blank = !spec.columns[c].folder && isBlank(combo[c].c_str(), combo[c].length(), spec.columns[c].markers);
+				if (blank) continue;
 				uint32_t id = intern(pv, combo);
 				bool dup = false;
 				for (size_t k = pv.offsets[t]; k < pv.ids.size(); ++k) if (pv.ids[k] == id) { dup = true; break; }
@@ -595,7 +633,36 @@ namespace fb {
 		}
 	}
 
-	void FacetModel::sortItems(size_t pane, std::vector<FacetItem>& items, int column, const std::vector<uint32_t>& stats, bool descending, int sortStat) const {
+	void FacetModel::setSortPattern(size_t pane, const char* pattern) {
+		auto& pv = m_panes[pane];
+		if (pv.patternReady && pv.sortPattern == pattern) return;
+		pv.sortPattern = pattern;
+		pv.patternReady = true;
+		pv.patternKeys.clear();
+		titleformat_object::ptr script;
+		if (!*pattern || !titleformat_compiler::get()->compile(script, expandMultiValue(pattern))) return;
+		const size_t n = m_tracks.get_count();
+		std::vector<pfc::string8> raw(n);
+		auto db = metadb_v2::get();
+		db->queryMultiParallel_(m_tracks, [&](size_t idx, const metadb_v2::rec_t& rec) {
+			db->formatTitle_v2(m_tracks[idx], rec, nullptr, raw[idx], script, nullptr);
+		});
+		// an item sorts by the lowest value among its tracks
+		pv.patternKeys.assign(pv.names.size(), std::wstring());
+		std::vector<char> have(pv.names.size(), 0);
+		for (size_t t = 0; t < n; ++t) {
+			if (pv.offsets[t] == pv.offsets[t + 1]) continue;
+			pfc::string8 s;
+			for (const char* c = raw[t].c_str(); *c; ++c) if (*c != '<' && *c != '>') s.add_byte(*c == kValueSep ? ' ' : *c);
+			const std::wstring k = pfc::stringcvt::string_wide_from_utf8(s).get_ptr();
+			for (uint32_t j = pv.offsets[t]; j < pv.offsets[t + 1]; ++j) {
+				const uint32_t id = pv.ids[j];
+				if (!have[id] || StrCmpLogicalW(k.c_str(), pv.patternKeys[id].c_str()) < 0) { pv.patternKeys[id] = k; have[id] = 1; }
+			}
+		}
+	}
+
+	void FacetModel::sortItems(size_t pane, std::vector<FacetItem>& items, int column, const std::vector<uint32_t>& stats, bool descending, int sortStat, bool byPattern) const {
 		const auto& pv = m_panes[pane];
 		const int ncols = pv.parts.empty() ? 1 : (int)pv.parts.front().size();
 		auto byText = [&](const FacetItem& a, const FacetItem& b, int c) {
@@ -642,7 +709,10 @@ namespace fb {
 		};
 		std::stable_sort(items.begin(), items.end(), [&](const FacetItem& a, const FacetItem& b) {
 			int r;
-			if (sortStat >= 0) {
+			if (byPattern && !pv.patternKeys.empty()) {
+				r = StrCmpLogicalW(pv.patternKeys[a.valueId].c_str(), pv.patternKeys[b.valueId].c_str());
+				if (r == 0) r = byText(a, b, 0);
+			} else if (sortStat >= 0) {
 				r = byStat(a, b, (Stat)sortStat);
 				if (r == 0) r = byText(a, b, 0);
 			} else if (column < ncols) r = byText(a, b, std::max(0, column));

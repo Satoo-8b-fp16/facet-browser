@@ -2,6 +2,11 @@
 
 #define IDD_PREFS           101    // Facet Browser (Library selection)
 #define IDD_PREFS_LIST      102    // Columns / Filters / Statistics: a list of named definitions
+#define IDD_SORT_BY         103    // header menu > Sort by > Sort by...
+
+// Sort by dialog
+#define IDC_SORT_PATTERN    1050
+#define IDC_SORT_LABEL      1051
 
 // list pages
 #define IDC_LIST            1001

@@ -51,6 +51,12 @@ namespace fb {
 		// Columns without an entry share the free width.
 		std::vector<std::pair<pfc::string8, uint32_t>> widths;
 		uint32_t artScale = 100;             // album art size, percent of the default
+		bool multiColumns = false;           // "Multiple columns": ticking a column adds it instead of replacing the column
+		// Sorting by something that isn't one of the pane's columns or statistics (overrides sortStat and sortColumn):
+		pfc::string8 sortKey;                // another defined column (its column key), or
+		pfc::string8 sortPattern;            // a title formatting pattern ("Sort by...")
+		bool sortsByPattern() const { return !sortKey.is_empty() || !sortPattern.is_empty(); }
+		void clearSortPattern() { sortKey.reset(); sortPattern.reset(); }
 	};
 	const uint32_t kArtScaleMin = 40, kArtScaleMax = 300;
 
