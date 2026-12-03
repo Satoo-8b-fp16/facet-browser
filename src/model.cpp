@@ -7,8 +7,14 @@ namespace fb {
 	static const char kInfoSep = '\x1f';   // between fields of the statistics script
 	static const char kPartSep = '\x02';   // between columns of a multi-column key
 
+	std::vector<pfc::string8> fieldFallbacks(const pfc::string8& field) {
+		if (pfc::stringEqualsI_ascii(field, "album artist")) return { field, "artist", "composer", "performer" };
+		return { field };
+	}
+
 	// %<name>% means "one entry per value" (as in Facets); map it to $meta_sep with a
-	// separator that is split again after formatting.
+	// separator that is split again after formatting. Fields with fallbacks become
+	// $if2($meta_sep(a,sep),$if2($meta_sep(b,sep),...)).
 	static pfc::string8 expandFields(const char* pattern) {
 		pfc::string8 out;
 		const char* p = pattern;
@@ -16,10 +22,16 @@ namespace fb {
 			if (p[0] == '%' && p[1] == '<') {
 				const char* end = strstr(p + 2, ">%");
 				if (end) {
-					// note: pfc strings print a char with << as a number, so append the separator as a byte
-					out << "$meta_sep(" << pfc::string8(p + 2, end - (p + 2)) << ",";
-					out.add_byte(kValueSep);
-					out << ")";
+					const auto fields = fieldFallbacks(pfc::string8(p + 2, end - (p + 2)));
+					for (size_t i = 0; i < fields.size(); ++i) {
+						if (i + 1 < fields.size()) out << "$if2(";
+						// note: pfc strings print a char with << as a number, so append the separator as a byte
+						out << "$meta_sep(" << fields[i] << ",";
+						out.add_byte(kValueSep);
+						out << ")";
+						if (i + 1 < fields.size()) out << ",";
+					}
+					for (size_t i = 1; i < fields.size(); ++i) out << ")";
 					p = end + 2;
 					continue;
 				}

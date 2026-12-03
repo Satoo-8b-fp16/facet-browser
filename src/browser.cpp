@@ -2320,10 +2320,20 @@ namespace fb {
 		const char* lt = strstr(pattern, "%<");
 		const char* gt = lt ? strstr(lt + 2, ">%") : nullptr;
 		if (lt && gt) {
-			// multi-value column: the item matches any value of the field
-			const pfc::string8 field(lt + 2, gt - (lt + 2));
-			if (value == missingValue(pattern)) out << field << " MISSING";
-			else out << isCondition(field, value);
+			// multi-value column: the item matches any value of the field, or of the first
+			// fallback field present when it is missing (%<album artist>% -> artist, ...)
+			const auto fields = fieldFallbacks(pfc::string8(lt + 2, gt - (lt + 2)));
+			if (value == missingValue(pattern)) {
+				for (size_t i = 0; i < fields.size(); ++i) { if (i) out << " AND "; out << fields[i] << " MISSING"; }
+			} else if (fields.size() == 1) out << isCondition(fields[0], value);
+			else {
+				for (size_t i = 0; i < fields.size(); ++i) {
+					if (i) out << " OR ";
+					out << "( ";
+					for (size_t k = 0; k < i; ++k) out << fields[k] << " MISSING AND ";
+					out << isCondition(fields[i], value) << " )";
+				}
+			}
 		} else if (!strchr(pattern, '"')) {
 			// compare the formatted pattern; the trailing | keeps empty values comparable
 			out << isCondition(PFC_string_formatter() << "\"" << pattern << "|\"", PFC_string_formatter() << value << "|");

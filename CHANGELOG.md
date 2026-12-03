@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.1 (2026-12-03)
+
+Settings from 1.2.0 carry over.
+
+### Fixed
+
+- `%<album artist>%` only read the *album artist* tag, so tracks without one (e.g. cue sheets with
+  only an album performer) were missing from such columns. Like `%album artist%`, it now falls back
+  to *artist*, *composer* and *performer*
+
 ## 1.2.0 (2026-12-01)
 
 Settings from 1.1.0 carry over.

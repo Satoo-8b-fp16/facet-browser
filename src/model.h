@@ -131,6 +131,9 @@ namespace fb {
 	};
 
 	pfc::string8 expandMultiValue(const char* pattern);
+	// The tags %<field>% reads, in order: the first one present is used. Like foobar2000's
+	// %album artist%, %<album artist>% falls back to artist, composer and performer.
+	std::vector<pfc::string8> fieldFallbacks(const pfc::string8& field);
 	// A column pattern split at its top-level "|" (outside function arguments and 'quoted' text).
 	std::vector<pfc::string8> splitPipe(const char* pattern);
 	// Whether a pattern writes literal < or > (Default UI dim/highlight markers), not counting %<field>%.

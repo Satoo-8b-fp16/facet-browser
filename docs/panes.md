@@ -54,6 +54,10 @@ titles. The *Columns* menu lists each one and keeps them apart.
 A column written with `%<field>%`, like Genre's `%<genre>%`, lists each value of a multi-value
 tag separately. A track tagged *Jazz; Soul* appears under both *Jazz* and *Soul*.
 
+Like foobar2000's `%album artist%`, `%<album artist>%` uses the *artist* tag (then *composer*,
+then *performer*) for tracks that have no *album artist* tag, such as cue sheets with only an album
+performer.
+
 ### Several values in one column: `|`
 
 A `|` in a column pattern lists every track under each part. `A|%<album artist>%` puts a track
