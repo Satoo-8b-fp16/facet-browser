@@ -67,6 +67,8 @@ performer.
 foobar2000's `$stripprefix()` and `$swapprefix()` only change the first value of a multi-value tag.
 Use these instead, with curly brackets, to change every value:
 
+{% raw %}
+
 | Pattern | *The Beatles; The Who* becomes |
 |---|---|
 | `$stripbranchprefix{%<artist>%}` | *Beatles* and *Who* |
@@ -76,6 +78,7 @@ Like `$stripprefix()`, they handle *A* and *The* unless you list the prefixes yo
 `$stripbranchprefix{%<artist>%,The,A,Die}`. A prefix only counts as a whole word, so *Theatre of
 Tragedy* stays as it is. Sending the item to a new autoplaylist still finds the tracks tagged
 *The Beatles*.
+{% endraw %}
 
 ### Several values in one column: `|`
 
