@@ -125,6 +125,13 @@ namespace fb {
 		return (int)std::min(n - 1, (size_t)row * (size_t)std::max(1, m_cols));
 	}
 
+	int CArtGrid::TopItem() const {
+		const size_t n = m_host->artCount();
+		if (n == 0 || m_itemH <= 0) return -1;
+		const int row = std::max(0, (m_scrollY - m_top + m_itemH / 2) / m_itemH);
+		return (int)std::min(n - 1, (size_t)row * (size_t)std::max(1, m_cols));
+	}
+
 	void CArtGrid::SetColumns(const std::vector<std::pair<pfc::string8, bool>>& cols, int sortColumn, bool descending) {
 		m_columns = cols; m_sortColumn = sortColumn; m_sortDescending = descending;
 		if (!m_header.m_hWnd) return;

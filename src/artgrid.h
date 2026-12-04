@@ -90,6 +90,7 @@ namespace fb {
 		void AdoptCovers(const Covers& c);         // indices already mapped to this grid's items; frees the rest
 		static void FreeCovers(const Covers& c);   // when no grid takes them
 		int FirstVisibleItem() const;              // -1 when empty
+		int TopItem() const;                       // first item of the top row that is at least half in view; -1 when empty
 		void ScrollToItem(size_t idx);             // its row at the top
 
 	private:
@@ -122,7 +123,12 @@ namespace fb {
 		void OnKeyDown(UINT ch, UINT, UINT);
 		void OnChar(UINT ch, UINT, UINT);
 		TypeFinder m_typeFind;
-		UINT OnGetDlgCode(LPMSG) { return DLGC_WANTARROWS | DLGC_WANTCHARS; }
+		// Enter too: without it the host's dialog navigation takes it and the action never runs
+		UINT OnGetDlgCode(LPMSG msg) {
+			UINT code = DLGC_WANTARROWS | DLGC_WANTCHARS;
+			if (msg && msg->message == WM_KEYDOWN && msg->wParam == VK_RETURN) code |= DLGC_WANTMESSAGE;
+			return code;
+		}
 		void OnSetFocus(CWindow) { Invalidate(); m_host->artFocusChanged(true); }
 		void OnKillFocus(CWindow) { Invalidate(); m_host->artFocusChanged(false); }
 		LRESULT OnHeaderClick(LPNMHDR hdr);

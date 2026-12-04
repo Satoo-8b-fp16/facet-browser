@@ -432,10 +432,11 @@ namespace fb {
 			const size_t n = std::min(RowCount(i), p.list->GetItemCount());
 			const int ih = n > 0 ? p.list->GetItemRectAbs(0).Height() : 0;   // rows are all the same height
 			const int y = p.list->GetViewOrigin().y - (n > 0 ? p.list->GetItemRectAbs(0).top : 0);
-			if (ih > 0 && y > 0) return RowKey(i, std::min(n - 1, (size_t)(y / ih)));
+			// the top row that is at least half in view: restoring a row barely in view would scroll up by a row
+			if (ih > 0 && y > 0) { const size_t r = (size_t)((y + ih / 2) / ih); if (r > 0) return RowKey(i, std::min(n - 1, r)); }
 		}
 		if (p.grid && p.grid->m_hWnd) {
-			const int first = p.grid->FirstVisibleItem();
+			const int first = p.grid->TopItem();
 			if (first > 0) return RowKey(i, (size_t)first);
 		}
 		return "";
@@ -2295,28 +2296,31 @@ namespace fb {
 
 		tracks = PaneTracks(i);
 		SortTracks(tracks);
-		if (onHeader) {
-			// everything of Facet Browser's own lives on the column header: the actions for the
-			// pane's selection, Show now playing and the pane options
+		// the actions for the pane's selection, on both menus (as in Facets); the current one in bold
+		auto appendActions = [&] {
 			const UINT dis = tracks.get_count() ? 0 : MF_GRAYED;
 			for (uint32_t a = 0; a < (uint32_t)Action::Count; ++a) {
 				menu.AppendMenu(MF_STRING | dis, CMD_ACTION + a, pfc::stringcvt::string_wide_from_utf8(actionName((Action)a)));
 				desc.Set(CMD_ACTION + a, actionDescription((Action)a));
 			}
 			menu.SetMenuDefaultItem(CMD_ACTION + (UINT)m_cfg.action, FALSE);
+		};
+		if (onHeader) {
+			// the column header also has Show now playing and the pane options
+			appendActions();
 			menu.AppendMenu(MF_SEPARATOR);
 			menu.AppendMenu(MF_STRING | (playback_control::get()->is_playing() ? 0 : MF_GRAYED), CMD_SHOW_PLAYING, L"Show now playing");
 			desc.Set(CMD_SHOW_PLAYING, "Selects the playing track in the panes.");
 			menu.AppendMenu(MF_SEPARATOR);
 			BuildPaneOptions(i, menu, desc);
 		} else {
-			// items get foobar2000's own track commands only
-			if (tracks.get_count()) {
-				cm = contextmenu_manager::g_create();
-				cm->init_context(tracks, 0);
-				cm->win32_build_menu(menu, CMD_CONTEXT, 0x7FFF - CMD_CONTEXT);
-			}
-			else return;
+			// items: the actions, then foobar2000's own track commands
+			if (!tracks.get_count()) return;
+			appendActions();
+			menu.AppendMenu(MF_SEPARATOR);
+			cm = contextmenu_manager::g_create();
+			cm->init_context(tracks, 0);
+			cm->win32_build_menu(menu, CMD_CONTEXT, 0x7FFF - CMD_CONTEXT);
 		}
 
 		if (cm.is_valid()) desc.SetCM(cm, CMD_CONTEXT, ~0u);

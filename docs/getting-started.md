@@ -39,8 +39,8 @@ along the bottom.
 - **Double-click** or press **Enter** to run the *action* shown on the toolbar's action button.
   The default action, *Send to selection playlist*, fills a playlist named
   **Library selection** with the matching tracks and starts playing.
-- **Right-click** items for foobar2000's normal track menu (Properties, ReplayGain, Convert
-  and so on).
+- **Right-click** items for the actions (*Send to...*, *Add to...*) and foobar2000's normal
+  track menu (Properties, ReplayGain, Convert and so on).
 - **Drag** items into any playlist.
 
 ## Changing a pane

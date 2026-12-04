@@ -87,7 +87,8 @@ click the button itself. Click the **▾** part to choose a different action:
 | Add to selection playlist | Adds the tracks to the end of the selection playlist |
 | Add to current playlist | Adds the tracks to the end of the active playlist |
 
-All actions are in the column header's right-click menu too, for the pane's selection.
+All actions are in the right-click menus too, for the pane's selection: an item's menu (above
+foobar2000's track commands) and the column header's menu.
 
 **Run on single click** (at the bottom of the **▾** menu) runs the action every time the
 selection changes, so the selection playlist follows your clicks. It works best with *Send to

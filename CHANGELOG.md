@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.3.1 (2026-12-04)
+
+### Changed
+
+- Right-clicking an item (a cover or a list row) shows the actions (*Send to...*, *Add to...*)
+  again, above foobar2000's track commands, as in Facets. The current action is in bold
+
+### Fixed
+
+- Enter did nothing in album art panes: the host window took the key before the pane saw it.
+  It now runs the action, like a double-click
+- A pane restored at startup could open one row higher than it was left, when the top row was
+  only partly in view
+
 ## 1.3.0 (2026-12-04)
 
 Settings from 1.2.x carry over. Going back to 1.2.x afterwards starts each Facet Browser panel
