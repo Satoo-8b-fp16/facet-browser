@@ -30,3 +30,6 @@
 #define IDC_LBL_SELPL       1040
 #define IDC_LBL_SORT        1041
 #define IDC_HELP_GENERAL    1042
+#define IDC_GRP_STATS       1043
+#define IDC_LBL_STATSTYLE   1044
+#define IDC_STATSTYLE       1045

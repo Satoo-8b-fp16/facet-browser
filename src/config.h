@@ -57,6 +57,9 @@ namespace fb {
 		pfc::string8 sortPattern;            // a title formatting pattern ("Sort by...")
 		bool sortsByPattern() const { return !sortKey.is_empty() || !sortPattern.is_empty(); }
 		void clearSortPattern() { sortKey.reset(); sortPattern.reset(); }
+		// Where the pane was when the layout was saved, so the next session starts there:
+		std::vector<pfc::string8> selected;  // value keys of the selected items; empty = the summary item ("All")
+		pfc::string8 topKey;                 // value key of the item at the top of the view
 	};
 	const uint32_t kArtScaleMin = 40, kArtScaleMax = 300;
 
@@ -73,6 +76,8 @@ namespace fb {
 		bool toolbarBottom = true;
 		bool actionOnSelect = false;         // run the action whenever the selection changes (single click)
 		uint32_t toolbarItems = TB_ALL;      // ToolbarItem bits of the items shown
+		int32_t middleAction = -1;           // Action run by a middle click on an item; -1: none (middle-drag scrolls the list)
+		pfc::string8 search;                 // search box text when the layout was saved
 
 		static BrowserConfig makeDefault();
 		static PaneConfig makePane(const char* column);

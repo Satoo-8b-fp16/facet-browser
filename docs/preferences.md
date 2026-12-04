@@ -90,6 +90,7 @@ The *Facet Browser* page itself.
 |:--|:--|:--|
 | **Playlist** | `Library selection` | Name of the playlist the *selection playlist* actions use. It's created when needed. |
 | **Sort pattern** | `%path_sort%` | Title formatting used to sort tracks before they're added to a playlist. Leave it empty to keep library order. |
+| **Statistics › Style** | *(empty)* | How statistic columns look: title formatting with `%value%` and `%statistic%`. See [Statistics › Colours](statistics#colours). |
 
 For example, `%album artist% | %date% | %album% | %discnumber% | %tracknumber%` sorts by artist,
 then by album release date, then by track order.

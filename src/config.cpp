@@ -4,7 +4,7 @@
 
 namespace fb {
 
-	static const uint32_t kConfigVersion = 6;   // 3: + PaneConfig::sortStat; 4: + PaneConfig::widths, actionOnSelect; 5: custom stats, artScale, toolbarItems; 6: multiColumns, sortKey, sortPattern
+	static const uint32_t kConfigVersion = 7;   // 3: + PaneConfig::sortStat; 4: + PaneConfig::widths, actionOnSelect; 5: custom stats, artScale, toolbarItems; 6: multiColumns, sortKey, sortPattern; 7: middleAction, last session's selection, top item and search
 	const uint32_t BrowserConfig::kVersion = kConfigVersion;
 
 	const char* statName(Stat s) {
@@ -122,6 +122,9 @@ namespace fb {
 		for (auto& w : p.widths) out << w.first << w.second;
 		out << p.artScale << (customSort ? statLabel((uint32_t)p.sortStat) : pfc::string8());
 		out << p.multiColumns << p.sortKey << p.sortPattern;
+		out << (uint32_t)p.selected.size();
+		for (auto& s : p.selected) out << s;
+		out << p.topKey;
 	}
 
 	PaneConfig BrowserConfig::readPane(stream_reader_formatter<>& in, uint32_t version) {
@@ -156,6 +159,12 @@ namespace fb {
 		}
 		if (version >= 6) in >> p.multiColumns >> p.sortKey >> p.sortPattern;
 		else p.multiColumns = p.columns.size() > 1;   // it used to follow the number of columns
+		if (version >= 7) {
+			in >> n;
+			if (n > 1000000) throw exception_io_data();
+			for (uint32_t i = 0; i < n; ++i) { pfc::string8 s; in >> s; p.selected.push_back(s); }
+			in >> p.topKey;
+		}
 		const bool customSort = p.sortStat >= (int32_t)kCustomStatBase;
 		if (!customSort && (p.sortStat >= (int32_t)Stat::Count || p.sortStat == (int32_t)Stat::Index)) p.sortStat = -1;
 		if (p.sortStat < -1) p.sortStat = -1;
@@ -177,6 +186,7 @@ namespace fb {
 		out << (uint32_t)filters.size();
 		for (auto& f : filters) out << f;
 		out << multipleFilters << (uint32_t)action << showToolbar << toolbarBottom << actionOnSelect << toolbarItems;
+		out << middleAction << search;
 	}
 
 	void BrowserConfig::read(stream_reader_formatter<>& in) {
@@ -197,5 +207,9 @@ namespace fb {
 		action = (Action)(a < (uint32_t)Action::Count ? a : 1);
 		if (version >= 4) in >> actionOnSelect;
 		if (version >= 5) { in >> toolbarItems; toolbarItems &= TB_ALL; }
+		if (version >= 7) {
+			in >> middleAction >> search;
+			if (middleAction < -1 || middleAction >= (int32_t)Action::Count) middleAction = -1;
+		}
 	}
 }

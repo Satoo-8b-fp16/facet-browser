@@ -19,6 +19,8 @@ namespace fb {
 		std::function<pfc::string8(size_t, size_t)> markupText;   // cell text with dim/highlight markers, or "" to draw normally
 		std::function<void(bool)> focusChanged;      // got (true) or lost (false) the keyboard focus
 		std::function<void(size_t, size_t)> columnDragged;   // a column title was dragged from one position to another
+		std::function<bool(size_t)> middleClick;     // middle click on a row; false: not used, the list scrolls by middle-dragging
+		bool IsTypeFinding() const { return m_typeFinding; }   // the selection is changing because of type-to-find
 		typedef CListControlFb2kColorsUIElem<CListControlOwnerData> TBase;
 		BEGIN_MSG_MAP_EX(CPaneList)
 			MSG_WM_NCHITTEST(OnNcHitTest)
@@ -28,6 +30,9 @@ namespace fb {
 			NOTIFY_CODE_HANDLER_EX(NM_CUSTOMDRAW, OnHeaderDraw)
 			MSG_WM_SETFOCUS(OnFocusIn)
 			MSG_WM_KILLFOCUS(OnFocusOut)
+			MSG_WM_CHAR(OnChar)
+			MSG_WM_MBUTTONDOWN(OnMButtonDown)
+			MSG_WM_MBUTTONDBLCLK(OnMButtonDown)
 			CHAIN_MSG_MAP(TBase)
 		END_MSG_MAP()
 	protected:
@@ -46,7 +51,14 @@ namespace fb {
 			SetMsgHandled(FALSE);   // libPPUI still applies the change
 			return 0;
 		}
-		void RenderMarkup(const pfc::string8& text, size_t subItem, const CRect& rc, CDCHandle dc);
+		void RenderMarkup(const pfc::string8& text, size_t subItem, const CRect& rc, CDCHandle dc, bool selected);
+		void OnMButtonDown(UINT flags, CPoint pt);
+		// Type-to-find, done here instead of by libPPUI: the summary item is skipped, and the time between
+		// keys is measured from when they were pressed, so a slow update of the other panes doesn't
+		// start a new word.
+		void OnChar(UINT ch, UINT, UINT);
+		TypeFinder m_typeFind;
+		bool m_typeFinding = false;
 		// The header doesn't reorder its columns itself: the pane is rebuilt with its columns in the new order.
 		bool OnColumnHeaderDrag(t_size index, t_size newOrder) override {
 			if (columnDragged && index < GetColumnCount() && newOrder < GetColumnCount() && index != newOrder) columnDragged(index, newOrder);
@@ -84,7 +96,7 @@ namespace fb {
 		void initialize_window(HWND parent);
 		HWND get_wnd() override { return m_hWnd; }
 		void set_configuration(ui_element_config::ptr cfg) override;
-		ui_element_config::ptr get_configuration() override { return makeConfig(m_cfg); }
+		ui_element_config::ptr get_configuration() override { return makeConfig(SessionConfig()); }
 		void notify(const GUID& what, t_size p1, const void* p2, t_size p2size) override;
 		// layout editing mode (scratchbox): the pane's options in foobar2000's layout menu
 		bool edit_mode_context_menu_test(const POINT& pt, bool fromKeyboard) override;
@@ -124,7 +136,12 @@ namespace fb {
 			NOTIFY_CODE_HANDLER_EX(NM_CUSTOMDRAW, OnButtonCustomDraw)
 		ALT_MSG_MAP(2) // search combo: repaint its frame in the border colour
 			MESSAGE_HANDLER_EX(WM_PAINT, OnSearchComboPaint)
+			MESSAGE_HANDLER_EX(WM_COMMAND, OnSearchComboCommand)
 		ALT_MSG_MAP(1) // search edit
+			MESSAGE_HANDLER_EX(WM_PAINT, OnSearchEditPaint)
+			MSG_WM_LBUTTONDOWN(OnSearchEditLButtonDown)
+			MSG_WM_LBUTTONDBLCLK(OnSearchEditLButtonDown)
+			MSG_WM_SETCURSOR(OnSearchEditSetCursor)
 			MSG_WM_KEYDOWN(OnSearchKeyDown)
 			MSG_WM_CHAR(OnSearchChar)
 			MSG_WM_GETDLGCODE(OnSearchGetDlgCode)
@@ -133,7 +150,7 @@ namespace fb {
 	private:
 		friend class FacetBrowserElement;
 		enum { IDC_SOURCE = 1001, IDC_FILTER, IDC_SEARCH, IDC_ACTION, IDC_HELPBTN, IDC_PANE0 = 1100 };
-		enum { TIMER_REBUILD = 1, TIMER_SEARCH = 2, TIMER_SELECT_ACTION = 3 };
+		enum { TIMER_REBUILD = 1, TIMER_SEARCH = 2, TIMER_SELECT_ACTION = 3, TIMER_TYPED_SELECTION = 4 };
 		// Pane shortcuts (Ctrl+X/C/V) run from a posted message, after the pane's own WM_KEYDOWN has returned.
 		enum { WM_FB_PANE_COMMAND = WM_APP + 42 };
 		// A column divider was dragged (wParam: column, lParam: the pane's list); read the width once libPPUI has applied it.
@@ -157,6 +174,8 @@ namespace fb {
 			bool artIsSummary(size_t i) override { return !dead && owner->IsSummaryRow(pane, i); }
 			void artSelectionChanged() override { if (!dead) owner->OnPaneSelectionChanged(pane); }
 			void artAction(size_t) override { if (!dead) owner->RunItemAction(pane); }
+			bool artMiddleClick(size_t idx) override { return !dead && owner->OnPaneMiddleClick(pane, idx); }
+			void artTypedSelection() override { if (!dead) owner->OnPaneTypedSelection(pane); }
 			void artContextMenu(HWND w, CPoint pt, bool onHeader) override { if (!dead) owner->ShowPaneMenu(pane, w, pt, onHeader); }
 			void artHeaderClick(size_t col) override { if (!dead) owner->OnHeaderClick(pane, col); }
 			void artHeaderDrag(size_t from, size_t to) override { if (!dead) owner->PostMessage(WM_FB_COLUMN_DRAGGED, (WPARAM)pane, MAKELPARAM(from, to)); }
@@ -194,7 +213,10 @@ namespace fb {
 		// window
 		int OnCreate(LPCREATESTRUCT);
 		void OnDestroy();
-		void OnSize(UINT, CSize) { Layout(); }
+		void OnSize(UINT, CSize) {
+			Layout();
+			if (m_restore.active) ApplyRestore(false);   // the panes have their size now: scroll them
+		}
 		BOOL OnEraseBkgnd(CDCHandle dc);
 		void OnPaint(CDCHandle);
 		void OnTimer(UINT_PTR id);
@@ -274,8 +296,29 @@ namespace fb {
 		bool IsSummaryRow(size_t pane, size_t row) const;
 		const FacetItem* RowItem(size_t pane, size_t row) const;
 		pfc::string8 CellText(size_t pane, size_t row, size_t col) const;
+		// What a list cell draws when it has markers or colours ("" = its plain text): key columns
+		// whose pattern uses them, and statistics with a Statistics style (Preferences).
+		pfc::string8 MarkupText(size_t pane, size_t row, size_t col);
+		pfc::string8 StyledStat(size_t pane, size_t row, size_t col);
+		void LoadStatStyle();
+		titleformat_object::ptr m_statStyle;
+		std::unordered_map<std::string, std::string> m_statStyleCache;   // statistic + value -> styled text
 		pfc::string8 RowKey(size_t pane, size_t row) const;
 		std::unordered_map<std::string, size_t> RowsByKey(size_t pane) const;
+		pfc::string8 TopRowKey(size_t pane) const;    // key of the item at the top of the view, "" at the very top
+		void ScrollToRow(size_t pane, size_t row);    // puts the row at the top of the view
+		// The settings plus where the panes are now (selection, top item, search), as saved with the layout.
+		BrowserConfig SessionConfig() const;
+		// Last session's selections and top items, applied when the source is loaded. At startup the
+		// library may still be loading: what isn't found yet is tried again on the next rebuild, until
+		// everything is found or the library is ready. Any selection made meanwhile cancels it.
+		struct Restore {
+			bool active = false;
+			std::vector<std::vector<pfc::string8>> selected;
+			std::vector<pfc::string8> top;
+		} m_restore;
+		bool SourceReady() const;
+		void ApplyRestore(bool sourceReady);
 		pfc::string8 SummaryLabel(size_t pane, size_t col) const;
 		void CountDistinct(size_t pane);
 		std::vector<pfc::string8> ArtLines(size_t pane, size_t row);
@@ -298,6 +341,11 @@ namespace fb {
 		// actions
 		void RunToolbarAction(size_t pane);
 		void RunItemAction(size_t pane);   // double-click / Enter on an item
+		bool OnPaneMiddleClick(size_t pane, size_t row);   // runs the middle-click action; false when there is none
+		// Type-to-find selections update the other panes once typing pauses, not on every key.
+		void OnPaneTypedSelection(size_t i);
+		size_t m_typedPane = SIZE_MAX;     // pane whose typed selection hasn't been applied yet
+		void FlushTypedSelection();
 		void PlayFrom(size_t playlist, size_t item);
 		bool m_selectActionPending = false;
 		void RunAction(Action a, metadb_handle_list tracks, size_t pane);
@@ -327,7 +375,10 @@ namespace fb {
 		void on_items_replaced(const bit_array&, const pfc::list_base_const_t<playlist_callback::t_on_items_replaced_entry>&) override { PlaylistChanged(); }
 		void on_playlist_switch() override { if (m_cfg.source != Source::Library && !m_sending) ScheduleRebuild(); }
 		void PlaylistChanged() { if (EffectiveSource() == Source::Playlist && !m_sending) ScheduleRebuild(); }
-		void ScheduleRebuild() { if (m_hWnd) SetTimer(TIMER_REBUILD, 400); }
+		// Changes come in bursts (tag edits, scans), so a rebuild waits for them to settle. Not when the panes
+		// are still empty, though: at startup the library arrives after the panel is created, and showing it
+		// at once matters more than saving a second rebuild.
+		void ScheduleRebuild() { if (m_hWnd) SetTimer(TIMER_REBUILD, m_model.trackCount() == 0 ? USER_TIMER_MINIMUM : 400); }
 		static pfc::string8 SortPatternOf(const PaneConfig& pc);
 		// Filters and search of the current source, kept alive so time-dependent queries (DURING LAST ...)
 		// can tell us when their result changes; m_alive lets their callback ignore a closed panel.
@@ -347,6 +398,15 @@ namespace fb {
 		CContainedWindowT<CEdit> m_searchEdit;
 		CContainedWindow m_searchCombo;
 		LRESULT OnSearchComboPaint(UINT msg, WPARAM wp, LPARAM lp);
+		// The x at the right end of the search box, shown while it has text: clears it, like Esc.
+		CRect SearchClearRect() const;
+		bool SearchClearShown() const { return m_searchEdit.m_hWnd && m_searchEdit.GetWindowTextLength() > 0; }
+		void SetSearchMargin();
+		void ClearSearch();
+		LRESULT OnSearchComboCommand(UINT msg, WPARAM wp, LPARAM lp);
+		LRESULT OnSearchEditPaint(UINT msg, WPARAM wp, LPARAM lp);
+		void OnSearchEditLButtonDown(UINT flags, CPoint pt);
+		BOOL OnSearchEditSetCursor(CWindow wnd, UINT hit, UINT msg);
 		bool InSplitterZone(CPoint screenPt) const;
 		int m_grab = 3;
 		fb2k::CDarkModeHooks m_dark;

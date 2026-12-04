@@ -99,7 +99,7 @@ namespace fb {
 		CRect textRc = rc;
 		if (arrow) textRc.right = std::max(textRc.left, textRc.right - MulDiv(14, GetDPI().cx, 96));
 		const pfc::string8 markup = markupText ? markupText(item, subItem) : pfc::string8();
-		if (!markup.is_empty()) RenderMarkup(markup, subItem, GetItemTextRectHook(item, subItem, textRc), dc);
+		if (!markup.is_empty()) RenderMarkup(markup, subItem, GetItemTextRectHook(item, subItem, textRc), dc, IsItemSelected(item));
 		else __super::RenderSubItemText(item, subItem, textRc, update, dc, allowColors);
 		if (arrow) {
 			CRect a(textRc.right, rc.top, rc.right, rc.bottom);
@@ -110,18 +110,68 @@ namespace fb {
 
 	// Text with Default UI style markers, as in the playlist view: <dim> and >highlight<,
 	// stacked up to three levels (<<<very dim>>>).
-	void CPaneList::RenderMarkup(const pfc::string8& text, size_t subItem, const CRect& rc, CDCHandle dc) {
-		struct Seg { std::wstring s; int level; int width; };
+	void CPaneList::OnMButtonDown(UINT, CPoint pt) {
+		size_t item;
+		if (middleClick && ItemFromPoint(pt, item) && item < GetItemCount()) {
+			SetFocus();
+			if (middleClick(item)) return;
+		}
+		SetMsgHandled(FALSE);   // no middle-click action: libPPUI's middle-drag scrolling
+	}
+
+	void CPaneList::OnChar(UINT ch, UINT, UINT) {
+		size_t row = SIZE_MAX;
+		const auto r = m_typeFind.OnChar(ch, GetItemCount(), GetFocusItem(),
+			[this](size_t i) { return isSummary && isSummary(i); },
+			[this](size_t i, pfc::string8& out) { GetSubItemText(i, 0, out); }, row);
+		if (r == TypeFinder::Ignored) { SetMsgHandled(FALSE); return; }
+		if (r == TypeFinder::NotFound) { MessageBeep(0); return; }
+		if (r != TypeFinder::Found) return;
+		m_typeFinding = true;
+		SetFocusItem(row);
+		SetSelection(pfc::bit_array_true(), pfc::bit_array_one(row));
+		m_typeFinding = false;
+	}
+
+	// foobar2000 colour code text ("BBGGRR"), or CLR_INVALID
+	static COLORREF parseColourCode(const char* s, size_t len) {
+		if (len < 6) return CLR_INVALID;
+		unsigned v = 0;
+		for (size_t k = 0; k < 6; ++k) {
+			const char ch = s[k];
+			const int d = ch >= '0' && ch <= '9' ? ch - '0' : ch >= 'a' && ch <= 'f' ? ch - 'a' + 10 : ch >= 'A' && ch <= 'F' ? ch - 'A' + 10 : -1;
+			if (d < 0) return CLR_INVALID;
+			v = v * 16 + (unsigned)d;
+		}
+		return RGB(v & 0xFF, (v >> 8) & 0xFF, (v >> 16) & 0xFF);
+	}
+
+	void CPaneList::RenderMarkup(const pfc::string8& text, size_t subItem, const CRect& rc, CDCHandle dc, bool selected) {
+		struct Seg { std::wstring s; int level; COLORREF colour; int width; };
 		std::vector<Seg> segs;
 		int level = 0;
+		COLORREF colour = CLR_INVALID;   // from $rgb() and the like; CLR_INVALID: the normal text colour
 		std::string cur;
 		auto flush = [&] {
 			if (cur.empty()) return;
-			segs.push_back({ std::wstring(pfc::stringcvt::string_wide_from_utf8(cur.c_str()).get_ptr()), level, 0 });
+			segs.push_back({ std::wstring(pfc::stringcvt::string_wide_from_utf8(cur.c_str()).get_ptr()), level, colour, 0 });
 			cur.clear();
 		};
 		for (const char* c = text.c_str(); *c; ++c) {
-			if (*c == '<') { flush(); level--; }
+			if (*c == '\x03') {
+				// \x03BBGGRR\x03, \x03BBGGRR|BBGGRR\x03 (the second for selected rows), \x03\x03 = normal again
+				flush();
+				const char* e = strchr(c + 1, '\x03');
+				if (!e) break;
+				const char* code = c + 1;
+				const size_t len = (size_t)(e - code);
+				const char* bar = (const char*)memchr(code, '|', len);
+				if (len == 0) colour = CLR_INVALID;
+				else if (selected && bar) colour = parseColourCode(bar + 1, (size_t)(e - bar - 1));
+				else colour = parseColourCode(code, bar ? (size_t)(bar - code) : len);
+				c = e;
+			}
+			else if (*c == '<') { flush(); level--; }
 			else if (*c == '>') { flush(); level++; }
 			else cur.push_back(*c);
 		}
@@ -131,7 +181,11 @@ namespace fb {
 			return RGB((GetRValue(a) * (100 - pct) + GetRValue(b) * pct) / 100, (GetGValue(a) * (100 - pct) + GetGValue(b) * pct) / 100, (GetBValue(a) * (100 - pct) + GetBValue(b) * pct) / 100);
 		};
 		static const int dimPct[] = { 0, 30, 50, 65 }, hlPct[] = { 0, 45, 70, 100 };
-		auto colorFor = [&](int l) { return l < 0 ? blend(tx, bk, dimPct[std::min(3, -l)]) : l > 0 ? blend(tx, hl, hlPct[std::min(3, l)]) : tx; };
+		auto colorFor = [&](const Seg& sg) {
+			const COLORREF base = sg.colour != CLR_INVALID ? sg.colour : tx;
+			const int l = sg.level;
+			return l < 0 ? blend(base, bk, dimPct[std::min(3, -l)]) : l > 0 ? blend(base, hl, hlPct[std::min(3, l)]) : base;
+		};
 		int total = 0;
 		for (auto& sg : segs) { CSize sz; dc.GetTextExtent(sg.s.c_str(), (int)sg.s.size(), &sz); sg.width = sz.cx; total += sz.cx; }
 		int x = rc.left;
@@ -139,7 +193,7 @@ namespace fb {
 		dc.SetBkMode(TRANSPARENT);
 		for (auto& sg : segs) {
 			if (x >= rc.right) break;
-			dc.SetTextColor(colorFor(sg.level));
+			dc.SetTextColor(colorFor(sg));
 			CRect r(x, rc.top, rc.right, rc.bottom);
 			dc.DrawText(sg.s.c_str(), (int)sg.s.size(), r, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
 			x += sg.width;
@@ -211,6 +265,7 @@ namespace fb {
 		m_dark.AddComboBox(m_search);
 		library_manager_v3::get()->register_callback(this);
 		registerListener(this);
+		LoadStatStyle();
 		FillSearchHistory();
 		ApplyConfig();
 		return 0;
@@ -240,10 +295,23 @@ namespace fb {
 	void CFacetBrowser::ApplyConfig() {
 		DestroyPanes();
 		CreatePanes();
+		// start where the last session left off
+		m_restore.active = false;
+		m_restore.selected.clear(); m_restore.top.clear();
+		for (auto& pc : m_cfg.panes) {
+			m_restore.selected.push_back(pc.selected);
+			m_restore.top.push_back(pc.topKey);
+			m_restore.active |= !pc.selected.empty() || !pc.topKey.is_empty();
+		}
+		if (m_search.m_hWnd && SearchText() != m_cfg.search) {
+			m_search.SetWindowText(pfc::stringcvt::string_wide_from_utf8(m_cfg.search));
+			KillTimer(TIMER_SEARCH);
+		}
 		ShowToolbarControls();
 		UpdateToolbarText();
 		ApplyFonts();
 		ApplyColors();
+		Layout();   // the panes get their size before the last session's scroll positions are applied
 		RebuildSource();
 		Layout();
 	}
@@ -296,6 +364,7 @@ namespace fb {
 	}
 
 	void CFacetBrowser::globalsChanged(const GlobalsChange& change) {
+		LoadStatStyle();
 		// follow columns, filters and statistics renamed on the Preferences page
 		for (auto& pc : m_cfg.panes) {
 			for (auto& c : pc.columns) c = applyRenames(change.columns, c);
@@ -356,7 +425,89 @@ namespace fb {
 		return rows;
 	}
 
+	pfc::string8 CFacetBrowser::TopRowKey(size_t i) const {
+		if (i >= m_panes.size()) return "";
+		const auto& p = m_panes[i];
+		if (p.list && p.list->m_hWnd) {
+			const size_t n = std::min(RowCount(i), p.list->GetItemCount());
+			const int ih = n > 0 ? p.list->GetItemRectAbs(0).Height() : 0;   // rows are all the same height
+			const int y = p.list->GetViewOrigin().y - (n > 0 ? p.list->GetItemRectAbs(0).top : 0);
+			if (ih > 0 && y > 0) return RowKey(i, std::min(n - 1, (size_t)(y / ih)));
+		}
+		if (p.grid && p.grid->m_hWnd) {
+			const int first = p.grid->FirstVisibleItem();
+			if (first > 0) return RowKey(i, (size_t)first);
+		}
+		return "";
+	}
+
+	void CFacetBrowser::ScrollToRow(size_t i, size_t r) {
+		if (i >= m_panes.size()) return;
+		auto& p = m_panes[i];
+		if (p.grid) p.grid->ScrollToItem(r);
+		else if (p.list && r < p.list->GetItemCount()) p.list->MoveViewOrigin(CPoint(p.list->GetViewOrigin().x, p.list->GetItemRectAbs(r).top));
+	}
+
+	BrowserConfig CFacetBrowser::SessionConfig() const {
+		BrowserConfig c = m_cfg;
+		if (!m_hWnd || m_panes.size() != c.panes.size()) return c;
+		c.search = SearchText();
+		for (size_t i = 0; i < m_panes.size(); ++i) {
+			auto& pc = c.panes[i];
+			if (m_restore.active && i < m_restore.selected.size()) {
+				// still waiting for the library: keep what was saved
+				pc.selected = m_restore.selected[i];
+				pc.topKey = m_restore.top[i];
+			} else {
+				pc.selected = m_panes[i].selected;
+				pc.topKey = TopRowKey(i);
+			}
+		}
+		return c;
+	}
+
+	bool CFacetBrowser::SourceReady() const {
+		if (EffectiveSource() == Source::Playlist) return true;
+		auto lm = library_manager::get();
+		if (!lm->is_library_enabled()) return true;
+		library_manager_v4::ptr v4;
+		if (!lm->service_query_t(v4)) return true;
+		return v4->is_initialized();
+	}
+
+	// Called around Cascade(0) of a rebuild while a restore is pending: before it with the saved
+	// selections in place (Cascade drops keys it doesn't find), after it to scroll and to decide whether
+	// the restore is done.
+	void CFacetBrowser::ApplyRestore(bool sourceReady) {
+		// Scrolling needs the panes' real size; at startup the panel can still be empty. OnSize tries again.
+		CRect rc;
+		if (!m_hWnd || !GetClientRect(rc) || rc.Height() < 80 || m_panes.empty()) return;
+		bool complete = true;
+		for (size_t i = 0; i < m_panes.size() && i < m_restore.selected.size(); ++i) {
+			if (m_panes[i].selected.size() != m_restore.selected[i].size()) complete = false;
+			const auto& top = m_restore.top[i];
+			if (!top.is_empty()) {
+				const auto rows = RowsByKey(i);
+				auto it = rows.find(std::string(top.c_str(), top.length()));
+				if (it == rows.end()) complete = false;
+				else ScrollToRow(i, it->second);
+			}
+			// the top item comes back whole, which can leave the selection half out of view
+			auto& p = m_panes[i];
+			if (p.selected.empty()) continue;
+			if (p.list) {
+				const size_t f = p.list->GetFocusItem();
+				if (f < p.list->GetItemCount()) p.list->EnsureItemVisible(f);
+			} else if (p.grid) {
+				const auto sel = p.grid->GetSelection();
+				if (!sel.empty()) p.grid->EnsureVisible(sel.front());
+			}
+		}
+		if (complete || sourceReady) m_restore.active = false;
+	}
+
 	void CFacetBrowser::CreatePanesKeepSelection() {
+		FlushTypedSelection();
 		std::vector<std::vector<pfc::string8>> sel;
 		std::vector<PaneSpec> oldSpecs;
 		for (auto& p : m_panes) { sel.push_back(p.selected); oldSpecs.push_back(p.spec); }
@@ -366,15 +517,8 @@ namespace fb {
 		std::vector<Kept> kept(m_panes.size());
 		for (size_t i = 0; i < m_panes.size(); ++i) {
 			auto& p = m_panes[i];
-			if (p.list && p.list->m_hWnd) {
-				const size_t n = std::min(RowCount(i), p.list->GetItemCount());
-				const int ih = n > 0 ? p.list->GetItemRectAbs(0).Height() : 0;   // rows are all the same height
-				const int y = p.list->GetViewOrigin().y - (n > 0 ? p.list->GetItemRectAbs(0).top : 0);
-				if (ih > 0 && y > 0) kept[i].top = RowKey(i, std::min(n - 1, (size_t)(y / ih)));
-			}
+			kept[i].top = TopRowKey(i);
 			if (p.grid && p.grid->m_hWnd) {
-				const int first = p.grid->FirstVisibleItem();
-				if (first > 0) kept[i].top = RowKey(i, (size_t)first);
 				kept[i].covers = p.grid->DetachCovers();
 				for (auto& c : kept[i].covers.items) kept[i].coverKeys.push_back(c.first < RowCount(i) ? RowKey(i, c.first) : pfc::string8());
 			}
@@ -420,10 +564,7 @@ namespace fb {
 			// scroll first, so covers that need decoding again at a new size are the ones on screen
 			if (p && !k.top.is_empty()) {
 				const size_t r = rowOf(k.top);
-				if (r != SIZE_MAX) {
-					if (p->grid) p->grid->ScrollToItem(r);
-					else if (p->list) p->list->MoveViewOrigin(CPoint(p->list->GetViewOrigin().x, p->list->GetItemRectAbs(r).top));
-				}
+				if (r != SIZE_MAX) ScrollToRow(i, r);
 			}
 			if (!k.covers.items.empty()) {
 				if (p && p->grid) {
@@ -497,11 +638,9 @@ namespace fb {
 				CPaneList* list = pane.list.get();
 				pane.list->columnResized = [this, list](int col) { if (col >= 0) PostMessage(WM_FB_COLUMN_RESIZED, (WPARAM)col, (LPARAM)list); };
 				pane.list->columnDragged = [this, i](size_t from, size_t to) { PostMessage(WM_FB_COLUMN_DRAGGED, (WPARAM)i, MAKELPARAM(from, to)); };
-				pane.list->markupText = [this, i](size_t row, size_t col) -> pfc::string8 {
-					if (i >= m_panes.size() || col >= m_panes[i].spec.columns.size() || !m_panes[i].spec.columns[col].markers) return "";
-					pfc::string8 t = CellText(i, row, col);
-					return (strchr(t, '<') || strchr(t, '>')) ? t : pfc::string8();
-				};
+				pane.list->middleClick = [this, i](size_t row) { return OnPaneMiddleClick(i, row); };
+				pane.list->isSummary = [this, i](size_t row) { return IsSummaryRow(i, row); };
+				pane.list->markupText = [this, i](size_t row, size_t col) { return MarkupText(i, row, col); };
 			}
 			UpdateColumns(i);
 		}
@@ -545,7 +684,12 @@ namespace fb {
 		if (!pane.list) return;
 		auto& list = *pane.list;
 		if (list.IsHeaderEnabled()) list.ResetColumns(false);
-		else list.InitializeHeaderCtrl(HDS_FULLDRAG | HDS_BUTTONS | HDS_DRAGDROP);   // HDS_BUTTONS: without it the header sends no clicks; HDS_DRAGDROP: titles can be dragged to reorder the columns
+		else {
+			list.InitializeHeaderCtrl(HDS_FULLDRAG | HDS_BUTTONS | HDS_DRAGDROP);   // HDS_BUTTONS: without it the header sends no clicks; HDS_DRAGDROP: titles can be dragged to reorder the columns
+			// libPPUI gives the header the list's WM_GETFONT, which is nothing (the default Windows font, too
+			// small): use the font from Preferences, like the playlist's column titles
+			list.SetHeaderFont(m_callback->query_font_ex(ui_font_lists));
+		}
 		for (size_t c = 0; c < cols.size(); ++c) {
 			uint32_t w = 100;
 			if (int saved = SavedWidth(i, c)) w = (uint32_t)saved;
@@ -575,14 +719,13 @@ namespace fb {
 		HFONT listFont = m_callback->query_font_ex(ui_font_lists);
 		HFONT uiFont = m_callback->query_font_ex(ui_font_default);
 		for (CWindow w : { (CWindow)m_btnSource, (CWindow)m_btnFilter, (CWindow)m_search, (CWindow)m_btnAction, (CWindow)m_btnHelp }) w.SetFont(uiFont);
+		SetSearchMargin();   // a new font resets the edit's margins
 		for (size_t i = 0; i < m_panes.size(); ++i) {
 			auto& p = m_panes[i];
-			if (p.list) { p.list->SetFont(listFont); UpdateColumns(i); }
+			if (p.list) { p.list->SetFont(listFont); p.list->SetHeaderFont(listFont); UpdateColumns(i); }
 			if (p.grid) {
 				p.grid->SetFont(listFont);
-				HFONT hdrFont = uiFont;
-				for (auto& q : m_panes) if (q.list) { if (HWND h = q.list->GetHeaderCtrl()) { if (HFONT hf = CWindow(h).GetFont()) { hdrFont = hf; break; } } }
-				p.grid->SetHeaderFont(hdrFont);
+				p.grid->SetHeaderFont(listFont);   // column titles in the list font, like the playlist's header
 			}
 		}
 		CClientDC dc(*this);
@@ -758,6 +901,26 @@ namespace fb {
 		if (!p.list) return;
 		CRect lr; p.list->GetClientRect(lr);
 		const size_t keys = p.spec.columns.size(), total = keys + m_cfg.panes[i].stats.size();
+		// Statistics the user hasn't resized are as wide as their widest value in the pane (the summary
+		// item's total included), or their title. They used to be sized for the longest value the
+		// statistic could ever have, e.g. "00d 00:00:00" for a column of "3:45" durations.
+		const size_t rowCount = std::min(RowCount(i), p.list->GetItemCount());
+		for (size_t c = keys; c < total && c < p.list->GetColumnCount(); ++c) {
+			if (SavedWidth(i, c)) continue;
+			// digits are about equally wide in most fonts: measure only the few longest texts
+			pfc::string8 longest[3];
+			for (size_t r = 0; r < rowCount; ++r) {
+				pfc::string8 t = CellText(i, r, c);
+				if (m_statStyle.is_valid()) { pfc::string8 st = StyledStat(i, r, c); if (!st.is_empty()) t = stripMarkers(st); }
+				if (t.length() <= longest[2].length()) continue;
+				size_t k = 2;
+				while (k > 0 && t.length() > longest[k - 1].length()) { longest[k] = longest[k - 1]; --k; }
+				longest[k] = std::move(t);
+			}
+			uint32_t w = HeaderTextWidth(*p.list, statLabel(m_cfg.panes[i].stats[c - keys]));
+			for (auto& t : longest) if (!t.is_empty()) w = std::max(w, p.list->GetOptimalColumnWidthFixed(t));
+			if ((int)w != p.list->GetHeaderItemWidth((int)c)) p.list->ResizeColumn(c, w, false);
+		}
 		int fixed = 0;
 		std::vector<size_t> free;
 		for (size_t c = 0; c < total; ++c) {
@@ -900,6 +1063,7 @@ namespace fb {
 		if (id == kFreePanesTimer) { FreeDeadPanes(); return; }
 		KillTimer(id);
 		if (id == TIMER_REBUILD || id == TIMER_SEARCH) RebuildSource();
+		else if (id == TIMER_TYPED_SELECTION) FlushTypedSelection();
 		else if (id == TIMER_SELECT_ACTION) {
 			m_selectActionPending = false;
 			if (m_selectActionPane < m_panes.size()) RunToolbarAction(m_selectActionPane);
@@ -1024,6 +1188,69 @@ namespace fb {
 		return r;
 	}
 
+	CRect CFacetBrowser::SearchClearRect() const {
+		CRect rc;
+		if (!m_searchEdit.m_hWnd) return rc;
+		m_searchEdit.GetClientRect(rc);
+		const int w = std::min(rc.Width() / 3, MulDiv(18, QueryScreenDPI(m_searchEdit), 96));
+		rc.left = rc.right - w;
+		return rc;
+	}
+
+	void CFacetBrowser::SetSearchMargin() {
+		if (!m_searchEdit.m_hWnd) return;
+		const int w = MulDiv(18, QueryScreenDPI(m_searchEdit), 96);
+		m_searchEdit.SetMargins(LOWORD(m_searchEdit.GetMargins()), w);
+	}
+
+	void CFacetBrowser::ClearSearch() {
+		m_search.SetWindowText(L"");
+		KillTimer(TIMER_SEARCH);
+		RebuildSource();
+	}
+
+	// EN_CHANGE from the edit, for typed and set text alike: show or hide the x
+	LRESULT CFacetBrowser::OnSearchComboCommand(UINT, WPARAM wp, LPARAM lp) {
+		if (HIWORD(wp) == EN_CHANGE && (HWND)lp == m_searchEdit.m_hWnd) m_searchEdit.InvalidateRect(SearchClearRect(), TRUE);
+		SetMsgHandled(FALSE);
+		return 0;
+	}
+
+	LRESULT CFacetBrowser::OnSearchEditPaint(UINT msg, WPARAM wp, LPARAM lp) {
+		const LRESULT r = m_searchEdit.DefWindowProc(msg, wp, lp);
+		if (!SearchClearShown()) return r;
+		CClientDC dc(m_searchEdit);
+		const CRect b = SearchClearRect();
+		const COLORREF bg = m_callback->query_std_color(ui_color_background), tx = m_callback->query_std_color(ui_color_text);
+		const COLORREF col = mixColor(bg, tx, 70);
+		const int dpi = QueryScreenDPI(m_searchEdit), h = std::max(3, MulDiv(4, dpi, 96));
+		const int cx = (b.left + b.right) / 2, cy = (b.top + b.bottom) / 2;
+		CPen pen; pen.CreatePen(PS_SOLID, std::max(1, MulDiv(1, dpi, 96)), col);
+		HPEN old = dc.SelectPen(pen);
+		dc.MoveTo(cx - h, cy - h); dc.LineTo(cx + h + 1, cy + h + 1);
+		dc.MoveTo(cx + h, cy - h); dc.LineTo(cx - h - 1, cy + h + 1);
+		dc.SelectPen(old);
+		return r;
+	}
+
+	void CFacetBrowser::OnSearchEditLButtonDown(UINT, CPoint pt) {
+		if (SearchClearShown() && SearchClearRect().PtInRect(pt)) {
+			m_searchEdit.SetFocus();
+			ClearSearch();
+			return;
+		}
+		SetMsgHandled(FALSE);
+	}
+
+	BOOL CFacetBrowser::OnSearchEditSetCursor(CWindow, UINT hit, UINT) {
+		if (hit == HTCLIENT && SearchClearShown()) {
+			CPoint pt; GetCursorPos(&pt); m_searchEdit.ScreenToClient(&pt);
+			if (SearchClearRect().PtInRect(pt)) { SetCursor(LoadCursor(nullptr, IDC_ARROW)); return TRUE; }
+		}
+		SetMsgHandled(FALSE);
+		return FALSE;
+	}
+
 	void CFacetBrowser::FreeDeadPanes() {
 		auto busy = [](const Pane& p) {
 			return (p.list && p.list->m_hWnd != NULL) || (p.grid && p.grid->m_hWnd != NULL);
@@ -1110,13 +1337,26 @@ namespace fb {
 			desc.Set(1 + a, actionDescription((Action)a));
 		}
 		menu.CheckMenuRadioItem(1, (UINT)Action::Count, 1 + (UINT)m_cfg.action, MF_BYCOMMAND);
-		enum { kSingleClick = 100 };
+		enum { kSingleClick = 100, kMiddleNone = 200, kMiddleFirst = 201 };
 		menu.AppendMenu(MF_SEPARATOR);
 		menu.AppendMenu(MF_STRING | (m_cfg.actionOnSelect ? MF_CHECKED : 0), kSingleClick, L"Run on single click");
 		desc.Set(kSingleClick, "Runs the action whenever the selection changes, not only on double-click or Enter. Does not apply to the new playlist actions.");
+		CMenu middle; middle.CreatePopupMenu();
+		middle.AppendMenu(MF_STRING, kMiddleNone, L"Nothing");
+		desc.Set(kMiddleNone, "A middle click does nothing; middle-drag scrolls the list.");
+		middle.AppendMenu(MF_SEPARATOR);
+		for (uint32_t a = 0; a < (uint32_t)Action::Count; ++a) {
+			middle.AppendMenu(MF_STRING, kMiddleFirst + a, pfc::stringcvt::string_wide_from_utf8(actionName((Action)a)));
+			desc.Set(kMiddleFirst + a, PFC_string_formatter() << "Middle-clicking an item: " << actionDescription((Action)a));
+		}
+		const UINT middleChecked = m_cfg.middleAction < 0 ? (UINT)kMiddleNone : (UINT)(kMiddleFirst + m_cfg.middleAction);
+		middle.CheckMenuRadioItem(kMiddleNone, kMiddleFirst + (UINT)Action::Count - 1, middleChecked, MF_BYCOMMAND);
+		menu.AppendMenu(MF_POPUP, (UINT_PTR)middle.Detach(), L"Middle click");
 		int cmd = menu.TrackPopupMenuEx(TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON | TPM_RIGHTALIGN, r.right, m_cfg.toolbarBottom ? r.top : r.bottom, desc, nullptr);
 		if (cmd == kSingleClick) m_cfg.actionOnSelect = !m_cfg.actionOnSelect;
-		else if (cmd > 0) { m_cfg.action = (Action)(cmd - 1); UpdateToolbarText(); }
+		else if (cmd == kMiddleNone) m_cfg.middleAction = -1;
+		else if (cmd >= kMiddleFirst && cmd < kMiddleFirst + (int)Action::Count) m_cfg.middleAction = cmd - kMiddleFirst;
+		else if (cmd > 0 && cmd <= (int)Action::Count) { m_cfg.action = (Action)(cmd - 1); UpdateToolbarText(); }
 		return 0;
 	}
 
@@ -1159,7 +1399,7 @@ namespace fb {
 	}
 
 	void CFacetBrowser::OnSearchKeyDown(UINT ch, UINT, UINT) {
-		if (ch == VK_ESCAPE) { m_search.SetWindowText(L""); KillTimer(TIMER_SEARCH); RebuildSource(); return; }   // reset search
+		if (ch == VK_ESCAPE) { ClearSearch(); return; }   // reset search
 		if (ch == VK_RETURN) {
 			KillTimer(TIMER_SEARCH);
 			addSearchHistory(SearchText());
@@ -1264,6 +1504,7 @@ namespace fb {
 	}
 
 	void CFacetBrowser::RebuildSource() {
+		FlushTypedSelection();
 		metadb_handle_list tracks;
 		const bool fromPlaylist = EffectiveSource() == Source::Playlist;
 		m_sourcePlaylist = pfc_infinite;
@@ -1314,7 +1555,11 @@ namespace fb {
 		}
 		if (EffectiveSource() == Source::Library && !library_manager::get()->is_library_enabled())
 			m_error = "The Media Library is not configured. Add your music folders in File > Preferences > Media Library.";
+		const bool restoring = m_restore.active;
+		const bool ready = restoring && SourceReady();   // asked before building on what may be a partial library
+		if (restoring) for (size_t i = 0; i < m_panes.size() && i < m_restore.selected.size(); ++i) m_panes[i].selected = m_restore.selected[i];
 		Cascade(0);
+		if (restoring) ApplyRestore(ready);
 	}
 
 	void CFacetBrowser::Cascade(size_t from, bool regroupFirst) {
@@ -1453,6 +1698,9 @@ namespace fb {
 
 	void CFacetBrowser::OnPaneSelectionChanged(size_t i) {
 		if (m_updating || i >= m_panes.size()) return;
+		if (m_typedPane == i) { m_typedPane = SIZE_MAX; KillTimer(TIMER_TYPED_SELECTION); }   // applied now
+		else FlushTypedSelection();
+		m_restore.active = false;   // the user's own selection wins over last session's
 		m_lastPane = i;
 		ReadSelectionFromUI(i);
 		Cascade(i, false);
@@ -1600,6 +1848,46 @@ namespace fb {
 		return m_model.statText(st, *it, index);
 	}
 
+	pfc::string8 CFacetBrowser::MarkupText(size_t i, size_t row, size_t col) {
+		if (i >= m_panes.size()) return "";
+		const auto& spec = m_panes[i].spec;
+		if (col < spec.columns.size()) {
+			if (!spec.columns[col].markers) return "";
+			pfc::string8 t = CellText(i, row, col);
+			return hasMarkup(t) ? t : pfc::string8();
+		}
+		return StyledStat(i, row, col);
+	}
+
+	pfc::string8 CFacetBrowser::StyledStat(size_t i, size_t row, size_t col) {
+		if (m_statStyle.is_empty() || i >= m_panes.size()) return "";
+		const size_t keys = m_panes[i].spec.columns.size();
+		if (col < keys || col - keys >= m_cfg.panes[i].stats.size()) return "";
+		const pfc::string8 value = CellText(i, row, col);
+		if (value.is_empty()) return "";
+		const pfc::string8 label = statLabel(m_cfg.panes[i].stats[col - keys]);
+		std::string key(label.c_str()); key += '\x01'; key += value.c_str();
+		auto it = m_statStyleCache.find(key);
+		if (it == m_statStyleCache.end()) {
+			if (m_statStyleCache.size() > 50000) m_statStyleCache.clear();
+			file_info_impl info;
+			info.meta_set("value", value);
+			info.meta_set("statistic", label);
+			pfc::string8 out;
+			m_statStyle->run_simple(make_playable_location("", 0), &info, out);
+			it = m_statStyleCache.emplace(key, out == value ? std::string() : std::string(out.c_str())).first;
+		}
+		return pfc::string8(it->second.c_str());
+	}
+
+	void CFacetBrowser::LoadStatStyle() {
+		m_statStyleCache.clear();
+		m_statStyle.release();
+		const pfc::string8 style = getStatStyle();
+		if (!style.is_empty() && !titleformat_compiler::get()->compile(m_statStyle, style)) m_statStyle.release();
+		for (auto& p : m_panes) if (p.list && p.list->m_hWnd) p.list->Invalidate();
+	}
+
 	std::vector<pfc::string8> CFacetBrowser::ArtLines(size_t pane, size_t row) {
 		std::vector<pfc::string8> lines;
 		if (pane >= m_panes.size()) return lines;
@@ -1630,7 +1918,28 @@ namespace fb {
 		return t;
 	}
 
-	void CFacetBrowser::listSelChanged(ctx_t ctx) { OnPaneSelectionChanged(PaneIndex(ctx)); }
+	void CFacetBrowser::listSelChanged(ctx_t ctx) {
+		const size_t i = PaneIndex(ctx);
+		if (!m_updating && i < m_panes.size() && m_panes[i].list && m_panes[i].list->IsTypeFinding()) { OnPaneTypedSelection(i); return; }
+		OnPaneSelectionChanged(i);
+	}
+
+	// Type-to-find changed a pane's selection: the other panes follow once the typing pauses, so they
+	// don't hold up the next key.
+	void CFacetBrowser::OnPaneTypedSelection(size_t i) {
+		if (m_updating || i >= m_panes.size()) return;
+		if (m_typedPane != i) FlushTypedSelection();
+		m_typedPane = i;
+		SetTimer(TIMER_TYPED_SELECTION, 400);
+	}
+
+	void CFacetBrowser::FlushTypedSelection() {
+		if (m_typedPane == SIZE_MAX) return;
+		const size_t i = m_typedPane;
+		m_typedPane = SIZE_MAX;
+		KillTimer(TIMER_TYPED_SELECTION);
+		OnPaneSelectionChanged(i);
+	}
 
 	void CFacetBrowser::listItemAction(ctx_t ctx, size_t) {
 		size_t i = PaneIndex(ctx);
@@ -1640,6 +1949,7 @@ namespace fb {
 	void CFacetBrowser::listColumnHeaderClick(ctx_t ctx, size_t sub) { OnHeaderClick(PaneIndex(ctx), sub); }
 
 	pfc::com_ptr_t<IDataObject> CFacetBrowser::listMakeDataObject(ctx_t ctx) {
+		FlushTypedSelection();
 		size_t i = PaneIndex(ctx);
 		if (i >= m_panes.size()) return nullptr;
 		auto tracks = PaneTracks(i);
@@ -1844,6 +2154,7 @@ namespace fb {
 	}
 
 	bool CFacetBrowser::RunHeaderCommand(size_t i, int cmd) {
+		FlushTypedSelection();
 		auto& pc = m_cfg.panes[i];
 		auto cols = getColumns();
 		// The sort column indexes key columns followed by statistics, so after the key columns
@@ -1940,6 +2251,7 @@ namespace fb {
 
 	void CFacetBrowser::OnContextMenu(CWindow wnd, CPoint pt) {
 		if (m_callback->is_edit_mode_enabled()) { SetMsgHandled(FALSE); return; }
+		FlushTypedSelection();
 		// toolbar area
 		if (wnd == m_hWnd || wnd == m_btnSource || wnd == m_btnFilter || wnd == m_btnAction || wnd == m_btnHelp) {
 			if (pt.x == -1 && pt.y == -1) { pt = m_toolbarRect.TopLeft(); ClientToScreen(&pt); }
@@ -2048,6 +2360,7 @@ namespace fb {
 	}
 
 	void CFacetBrowser::RunPaneCommand(size_t i, int cmd) {
+		FlushTypedSelection();
 		if (i >= m_panes.size()) return;
 		switch (cmd) {
 		case CMD_LOGIC_OR: case CMD_LOGIC_AND:
@@ -2186,6 +2499,7 @@ namespace fb {
 	}
 
 	LRESULT CFacetBrowser::OnPaneCommand(UINT, WPARAM cmd, LPARAM lp) {
+		FlushTypedSelection();
 		const size_t i = (size_t)(lp & 0xFFFF);
 		const bool shift = (lp & 0x10000) != 0;
 		if (i >= m_panes.size()) return 0;
@@ -2267,10 +2581,12 @@ namespace fb {
 	// $if2(%<genre>%,'('Unknown')')), so that item can be queried as "<field> MISSING".
 	static pfc::string8 missingValue(const char* pattern) {
 		titleformat_object::ptr script;
-		if (!titleformat_compiler::get()->compile(script, expandMultiValue(pattern))) return "";
+		std::vector<BranchFn> fns;
+		if (!titleformat_compiler::get()->compile(script, expandMultiValue(pattern, &fns))) return "";
 		file_info_impl info;
 		pfc::string8 out;
 		script->run_simple(make_playable_location("", 0), &info, out);
+		applyBranchFns(out, fns);
 		return out;
 	}
 
@@ -2323,15 +2639,25 @@ namespace fb {
 			// multi-value column: the item matches any value of the field, or of the first
 			// fallback field present when it is missing (%<album artist>% -> artist, ...)
 			const auto fields = fieldFallbacks(pfc::string8(lt + 2, gt - (lt + 2)));
+			// the tag value: without dim/highlight markers and colours ...
+			const pfc::string8 plain = patternHasMarkers(pattern) ? stripMarkers(value) : value;
+			// ... and with $stripbranchprefix{} / $swapbranchprefix{}, "Beatles" stands for the tag "The Beatles" too
+			auto valueIs = [&](const pfc::string8& field) {
+				const auto sources = branchSources(pattern, plain);
+				if (sources.size() == 1) return isCondition(field, plain);
+				pfc::string8 any;
+				for (auto& s : sources) { if (!any.is_empty()) any << " OR "; any << isCondition(field, s); }
+				return pfc::string8(PFC_string_formatter() << "( " << any << " )");
+			};
 			if (value == missingValue(pattern)) {
 				for (size_t i = 0; i < fields.size(); ++i) { if (i) out << " AND "; out << fields[i] << " MISSING"; }
-			} else if (fields.size() == 1) out << isCondition(fields[0], value);
+			} else if (fields.size() == 1) out << valueIs(fields[0]);
 			else {
 				for (size_t i = 0; i < fields.size(); ++i) {
 					if (i) out << " OR ";
 					out << "( ";
 					for (size_t k = 0; k < i; ++k) out << fields[k] << " MISSING AND ";
-					out << isCondition(fields[i], value) << " )";
+					out << valueIs(fields[i]) << " )";
 				}
 			}
 		} else if (!strchr(pattern, '"')) {
@@ -2392,6 +2718,7 @@ namespace fb {
 	}
 
 	void CFacetBrowser::RunToolbarAction(size_t pane) {
+		FlushTypedSelection();
 		if (pane >= m_panes.size()) return;
 		RunAction(m_cfg.action, PaneTracks(pane), pane);
 	}
@@ -2399,6 +2726,7 @@ namespace fb {
 	// With "Run on single click" the clicks have already filled the playlist, so a double-click
 	// (or Enter) starts playback, like Facets: single clicks browse, double-click plays.
 	void CFacetBrowser::RunItemAction(size_t pane) {
+		FlushTypedSelection();
 		if (pane >= m_panes.size()) return;
 		if (!m_cfg.actionOnSelect || !actionRunsOnSelect(m_cfg.action)) { RunToolbarAction(pane); return; }
 		const bool pending = m_selectActionPending;   // the first click's action hasn't run yet
@@ -2430,6 +2758,27 @@ namespace fb {
 		default:
 			RunToolbarAction(pane);
 		}
+	}
+
+	// Middle click: runs the middle-click action on the clicked item, or on the selection when the item
+	// is part of it (like a right-click). Never runs the "Run on single click" action as well.
+	bool CFacetBrowser::OnPaneMiddleClick(size_t pane, size_t row) {
+		if (m_cfg.middleAction < 0 || m_cfg.middleAction >= (int32_t)Action::Count || pane >= m_panes.size()) return false;
+		FlushTypedSelection();
+		auto& p = m_panes[pane];
+		if (row < RowCount(pane)) {
+			if (p.list && !p.list->IsItemSelected(row)) {
+				p.list->SetFocusItem(row);
+				p.list->SetSelection(pfc::bit_array_true(), pfc::bit_array_one(row));   // reports the change
+			} else if (p.grid && !p.grid->IsSelected(row)) {
+				p.grid->SetSelection({ row });
+				OnPaneSelectionChanged(pane);
+			}
+		}
+		KillTimer(TIMER_SELECT_ACTION);
+		m_selectActionPending = false;
+		RunAction((Action)m_cfg.middleAction, PaneTracks(pane), pane);
+		return true;
 	}
 
 	void CFacetBrowser::PlayFrom(size_t playlist, size_t item) {
@@ -2539,6 +2888,8 @@ namespace fb {
 		if (!m_hWnd || m_panes.empty()) return false;
 		metadb_handle_ptr np;
 		if (!playback_control::get()->get_now_playing(np) || np.is_empty()) return false;
+		FlushTypedSelection();
+		m_restore.active = false;
 		KillTimer(TIMER_SELECT_ACTION);
 		m_selectActionPending = false;
 		// a library/playlist change or search edit still waiting on its timer: apply it first

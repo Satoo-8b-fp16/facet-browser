@@ -9,6 +9,10 @@ nav_order: 4
 Each pane lists the values of one or more columns, for the tracks left over after the panes to
 its left. Right-click a pane's column header for the header menu.
 
+Facet Browser starts where you left it: when foobar2000 starts, each pane has the same items
+selected and is scrolled to the same place as when you closed it, and the search box has the same
+text.
+
 1. TOC
 {:toc}
 
@@ -58,6 +62,21 @@ Like foobar2000's `%album artist%`, `%<album artist>%` uses the *artist* tag (th
 then *performer*) for tracks that have no *album artist* tag, such as cue sheets with only an album
 performer.
 
+### "The" and "A" in multi-value tags
+
+foobar2000's `$stripprefix()` and `$swapprefix()` only change the first value of a multi-value tag.
+Use these instead, with curly brackets, to change every value:
+
+| Pattern | *The Beatles; The Who* becomes |
+|---|---|
+| `$stripbranchprefix{%<artist>%}` | *Beatles* and *Who* |
+| `$swapbranchprefix{%<artist>%}` | *Beatles, The* and *Who, The* |
+
+Like `$stripprefix()`, they handle *A* and *The* unless you list the prefixes yourself:
+`$stripbranchprefix{%<artist>%,The,A,Die}`. A prefix only counts as a whole word, so *Theatre of
+Tragedy* stays as it is. Sending the item to a new autoplaylist still finds the tracks tagged
+*The Beatles*.
+
 ### Several values in one column: `|`
 
 A `|` in a column pattern lists every track under each part. `A|%<album artist>%` puts a track
@@ -81,6 +100,28 @@ ignored when sorting, so the group entries above sort among the values they stan
 
 Markers around a multi-value field, like `<<<%<album artist>%>>>`, apply to each value, so every
 artist is listed once, dimmed.
+
+### Colours
+
+Colours work as in foobar2000's playlist view: `$rgb(r,g,b)` colours the text after it, and
+`$rgb()` goes back to the normal colour. Give a second colour for selected rows with
+`$rgb(r,g,b,r2,g2,b2)`. `$hsl()`, `$blend()` and `$transition()` work too; give `$blend()` and
+`$transition()` their colours with `$rgb()` (plain hex like `FF0000` gives nothing). Examples:
+
+```
+$rgb(230,120,60)%<album artist>%
+    every album artist in orange
+$if($strstr(%genre%,Rock),$rgb(80,160,255))%<genre>%
+    Rock in blue, other genres in the normal colour
+$blend($rgb(255,0,0),$rgb(0,120,255),1,2)%<artist>%
+    halfway between red and blue: purple
+$transition(%genre%,$rgb(255,60,60),$rgb(60,120,255))
+    each genre fading from red to blue, letter by letter
+```
+
+A colour before a multi-value field applies to each value, like the markers above. Colours and
+markers can be mixed. Album art labels are shown without them. To colour statistic columns,
+see [Statistics › Colours](statistics#colours).
 
 ## Folder column
 
@@ -151,6 +192,12 @@ In album art views, use the arrow keys, Page Up / Page Down, Home and End to mov
 Ctrl / Shift to select several, and Enter or double-click to run the action. Covers load in the
 background, the ones on screen first, so after a long scroll they appear without waiting for
 the rows you scrolled past. Hover over a name cut off with "..." to see all of it.
+
+In list and album art views, **type the start of a name** to jump to it (in album art views, the
+first label line). Type quickly to go further than the
+first letter (*bl* for *Blur*), or type the same letter again to step through the items starting
+with it. The summary item (*All (...)*) is skipped, and the panes to the right follow once you
+stop typing, so they don't slow the typing down.
 
 ## Selection logic
 

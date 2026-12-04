@@ -635,6 +635,13 @@ namespace fb {
 		if (hit >= 0) m_host->artAction(hit);
 	}
 
+	void CArtGrid::OnMButtonDown(UINT, CPoint pt) {
+		TipRemove();
+		SetFocus();
+		int hit = HitTest(pt);
+		if (hit >= 0) m_host->artMiddleClick((size_t)hit);
+	}
+
 	void CArtGrid::OnRButtonDown(UINT, CPoint pt) {
 		TipRemove();
 		SetFocus();
@@ -727,6 +734,25 @@ namespace fb {
 		} else {
 			SelectSingle((size_t)f);
 		}
+	}
+
+	// Type-to-find by the first label line (the first column), as in list panes
+	void CArtGrid::OnChar(UINT ch, UINT, UINT) {
+		if (GetKeyState(VK_CONTROL) < 0 || GetKeyState(VK_MENU) < 0) { SetMsgHandled(FALSE); return; }
+		size_t idx = SIZE_MAX;
+		const auto r = m_typeFind.OnChar(ch, m_host->artCount(), m_focus,
+			[this](size_t i) { return m_host->artIsSummary(i); },
+			[this](size_t i, pfc::string8& out) { auto lines = m_host->artLines(i); if (!lines.empty()) out = lines.front(); }, idx);
+		if (r == TypeFinder::Ignored) { SetMsgHandled(FALSE); return; }
+		if (r == TypeFinder::NotFound) { MessageBeep(0); return; }
+		if (r != TypeFinder::Found) return;
+		TipRemove();
+		m_sel.assign(m_host->artCount(), 0);
+		if (idx < m_sel.size()) m_sel[idx] = 1;
+		m_focus = m_anchor = idx;
+		EnsureVisible(idx);
+		Invalidate();
+		m_host->artTypedSelection();
 	}
 
 	// ---------------------------------------------------------------- data + worker

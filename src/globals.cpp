@@ -7,6 +7,7 @@ namespace fb {
 	static const GUID guid_cfg_filters = { 0x7614221a, 0xe09c, 0x4fd5, { 0x90, 0xdb, 0xe6, 0x9b, 0x25, 0x40, 0x92, 0x28 } };
 	static const GUID guid_cfg_selpl = { 0x2ab6a07a, 0x0efc, 0x4727, { 0xb7, 0xe9, 0x26, 0x4c, 0x36, 0xea, 0xac, 0x04 } };
 	static const GUID guid_cfg_sort = { 0xd37e8f49, 0xfe80, 0x49ec, { 0x80, 0x63, 0x18, 0x3a, 0xfd, 0xbe, 0xf3, 0x0a } };
+	static const GUID guid_cfg_statstyle = { 0x8360da17, 0xa62c, 0x436d, { 0x8d, 0x28, 0x65, 0x04, 0xf0, 0x51, 0x47, 0x98 } };
 	static const GUID guid_cfg_history = { 0xcf544eae, 0x1b2f, 0x4875, { 0x8b, 0x15, 0x0d, 0x09, 0xf6, 0xbc, 0x24, 0x27 } };
 	static const GUID guid_cfg_stats = { 0x5b0f3c2e, 0x8d41, 0x4a6e, { 0x9f, 0x27, 0x6c, 0x1e, 0xb3, 0x58, 0x0d, 0x94 } };
 	extern const GUID guid_prefs_page, guid_prefs_columns, guid_prefs_filters, guid_prefs_stats;
@@ -24,6 +25,7 @@ namespace fb {
 	static cfg_string cfg_filters(guid_cfg_filters, "");
 	static cfg_string cfg_selpl(guid_cfg_selpl, "Library selection");
 	static cfg_string cfg_sort(guid_cfg_sort, "%path_sort%");
+	static cfg_string cfg_statstyle(guid_cfg_statstyle, "");
 	static cfg_string cfg_history(guid_cfg_history, "");
 	static cfg_string cfg_stats(guid_cfg_stats, "");   // "name<TAB>combine<TAB>pattern" per line
 
@@ -175,6 +177,8 @@ namespace fb {
 	void setSelectionPlaylist(const char* s) { cfg_selpl = s; }
 	pfc::string8 getSortPattern() { return cfg_sort.get(); }
 	void setSortPattern(const char* s) { cfg_sort = s; }
+	pfc::string8 getStatStyle() { return cfg_statstyle.get(); }
+	void setStatStyle(const char* s) { cfg_statstyle = s; }
 
 	std::vector<pfc::string8> getSearchHistory() {
 		std::vector<pfc::string8> out;

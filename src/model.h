@@ -19,6 +19,13 @@ namespace fb {
 
 	struct PaneSpec { std::vector<ColumnSpec> columns; };
 
+	// $stripbranchprefix{...} / $swapbranchprefix{...} in a column pattern (as in Library Tree): the prefix
+	// of EACH value of a multi-value field, where the standard $stripprefix() only reaches the first.
+	struct BranchFn {
+		bool swap = false;                    // "The Beatles" -> "Beatles, The"; otherwise -> "Beatles"
+		std::vector<pfc::string8> prefixes;   // default: A, The (like $stripprefix)
+	};
+
 	// One custom statistic of an item: the numbers of its tracks combined.
 	struct CustomAgg { double sum = 0, lo = 0, hi = 0; uint32_t n = 0; };
 
@@ -112,7 +119,7 @@ namespace fb {
 		uint32_t internNew(PaneValues& p, const std::string& key, const std::vector<pfc::string8>& parts);
 		void accumulate(FacetItem& it, uint32_t t) const;
 
-		struct ColumnJob { size_t pane, column; titleformat_object::ptr script; };
+		struct ColumnJob { size_t pane, column; titleformat_object::ptr script; std::vector<BranchFn> fns; };
 		static bool compileColumns(const std::vector<PaneSpec>& panes, const std::vector<char>& which, std::vector<ColumnJob>& cols, bool& anyFolder, pfc::string8& error);
 		void ensureLocations();
 		void buildPanes(const std::vector<PaneSpec>& panes, const std::vector<size_t>& which, const std::vector<ColumnJob>& cols, const std::vector<std::vector<pfc::string8>>& raw);
@@ -130,7 +137,14 @@ namespace fb {
 		std::vector<TrackInfo> m_info;
 	};
 
-	pfc::string8 expandMultiValue(const char* pattern);
+	// The pattern ready for the title formatting compiler: %<field>% becomes one entry per value and "A|B"
+	// lists a track under both. Branch functions become marked regions; their definitions go to fns,
+	// and applyBranchFns() must then run on each formatted result.
+	pfc::string8 expandMultiValue(const char* pattern, std::vector<BranchFn>* fns = nullptr);
+	void applyBranchFns(pfc::string8& s, const std::vector<BranchFn>& fns);
+	// The tag values a branch function could have turned into this value ("Beatles" <- "The Beatles",
+	// "A Beatles", "Beatles"), for queries. The value itself when the pattern has no branch function.
+	std::vector<pfc::string8> branchSources(const char* pattern, const pfc::string8& value);
 	// The tags %<field>% reads, in order: the first one present is used. Like foobar2000's
 	// %album artist%, %<album artist>% falls back to artist, composer and performer.
 	std::vector<pfc::string8> fieldFallbacks(const pfc::string8& field);
@@ -138,7 +152,10 @@ namespace fb {
 	std::vector<pfc::string8> splitPipe(const char* pattern);
 	// Whether a pattern writes literal < or > (Default UI dim/highlight markers), not counting %<field>%.
 	bool patternHasMarkers(const char* pattern);
+	// Dim/highlight markers and foobar2000 colour codes taken out: the plain text.
 	pfc::string8 stripMarkers(const char* s);
+	// Whether the text has dim/highlight markers or colour codes to draw.
+	bool hasMarkup(const char* s);
 	// A multi-column value key with its columns in a new order: column k of the result is order[k] of the key.
 	pfc::string8 reorderKey(const char* key, const std::vector<size_t>& order);
 	// A track's path up to and including its folder at this Folder-column level ("F:\Music\Rock\"), or "".

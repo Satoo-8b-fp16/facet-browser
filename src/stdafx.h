@@ -14,6 +14,7 @@
 #include <libPPUI/win32_op.h>
 #include <libPPUI/win32_utility.h>
 #include <libPPUI/wtl-pp.h>
+#include <pfc/SmartStrStr.h>
 
 #include <SDK/library_callbacks.h>
 #include <SDK/search_tools.h>

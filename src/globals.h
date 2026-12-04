@@ -39,6 +39,9 @@ namespace fb {
 	void setSelectionPlaylist(const char* s);
 	pfc::string8 getSortPattern();
 	void setSortPattern(const char* s);
+	// How statistic columns look: title formatting with %value% and %statistic%; empty = plain.
+	pfc::string8 getStatStyle();
+	void setStatStyle(const char* s);
 
 	std::vector<pfc::string8> getSearchHistory();
 	void addSearchHistory(const char* s);

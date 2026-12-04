@@ -68,7 +68,7 @@ The search box filters all panes as you type, after a short pause.
   `%date% GREATER 1999` or `artist IS Björk`, it's run as a query instead of as plain words.
 - **Enter** saves the search in the history. The 15 most recent searches are kept in the
   drop-down list, and **Wipe history** at the bottom of the list clears them.
-- **Esc** clears the search.
+- **Esc**, or the **×** at the right end of the box, clears the search.
 
 Search works on top of the source and the active filters.
 
@@ -93,6 +93,12 @@ All actions are in the column header's right-click menu too, for the pane's sele
 selection changes, so the selection playlist follows your clicks. It works best with *Send to
 selection playlist, keep playing playlist*, which doesn't restart playback. The *new playlist*
 and *new autoplaylist* actions still need a double-click, so a click doesn't create a playlist.
+
+**Middle click** (also in the **▾** menu) picks an action for middle-clicking an item, separate
+from the double-click action: for example, double-click to *Add to current playlist* and
+middle-click to *Send to selection playlist*. It acts on the item you click, or on the whole
+selection when you click one of the selected items. It is set to *Nothing* by default, and then
+middle-dragging scrolls the list as before.
 
 - The **selection playlist** is called *Library selection* by default. You can rename it in
   [Preferences](preferences#library-selection).

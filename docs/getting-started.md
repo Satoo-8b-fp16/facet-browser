@@ -66,7 +66,7 @@ between two panes to resize them.
 
 Type in the **Search** box. After a short pause, every pane only shows matching tracks.
 Plain words are matched against artist, album artist, album, title, genre and file path.
-Press **Enter** to save the search in the history, and **Esc** to clear it.
+Press **Enter** to save the search in the history, and **Esc** (or click the **×**) to clear it.
 See [Toolbar › Search](toolbar#search).
 
 ## Next steps

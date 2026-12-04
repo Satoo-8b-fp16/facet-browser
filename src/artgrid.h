@@ -1,5 +1,6 @@
 #pragma once
 #include "config.h"
+#include "typefind.h"
 
 // Album art display of a facet pane: a header (same columns as the list view) above a
 // scrollable grid of covers. Labels can be below the covers, to their right, or hidden.
@@ -15,6 +16,8 @@ namespace fb {
 		virtual bool artIsSummary(size_t idx) = 0;
 		virtual void artSelectionChanged() = 0;
 		virtual void artAction(size_t idx) = 0;
+		virtual bool artMiddleClick(size_t) { return false; }  // middle click on an item; true: handled
+		virtual void artTypedSelection() = 0;                   // type-to-find selected an item (instead of artSelectionChanged)
 		virtual void artContextMenu(HWND wnd, CPoint pt, bool onHeader) = 0;
 		virtual void artHeaderClick(size_t column) = 0;
 		virtual void artHeaderDrag(size_t, size_t) {}           // a column title was dragged from one position to another
@@ -42,9 +45,12 @@ namespace fb {
 			MSG_WM_MOUSEWHEEL(OnMouseWheel)
 			MSG_WM_LBUTTONDOWN(OnLButtonDown)
 			MSG_WM_LBUTTONDBLCLK(OnLButtonDblClk)
+			MSG_WM_MBUTTONDOWN(OnMButtonDown)
+			MSG_WM_MBUTTONDBLCLK(OnMButtonDown)
 			MSG_WM_RBUTTONDOWN(OnRButtonDown)
 			MSG_WM_CONTEXTMENU(OnContextMenu)
 			MSG_WM_KEYDOWN(OnKeyDown)
+			MSG_WM_CHAR(OnChar)
 			MSG_WM_GETDLGCODE(OnGetDlgCode)
 			MSG_WM_SETFOCUS(OnSetFocus)
 			MSG_WM_KILLFOCUS(OnKillFocus)
@@ -111,8 +117,11 @@ namespace fb {
 		void OnLButtonDown(UINT flags, CPoint pt);
 		void OnLButtonDblClk(UINT flags, CPoint pt);
 		void OnRButtonDown(UINT flags, CPoint pt);
+		void OnMButtonDown(UINT flags, CPoint pt);
 		void OnContextMenu(CWindow wnd, CPoint pt);
 		void OnKeyDown(UINT ch, UINT, UINT);
+		void OnChar(UINT ch, UINT, UINT);
+		TypeFinder m_typeFind;
 		UINT OnGetDlgCode(LPMSG) { return DLGC_WANTARROWS | DLGC_WANTCHARS; }
 		void OnSetFocus(CWindow) { Invalidate(); m_host->artFocusChanged(true); }
 		void OnKillFocus(CWindow) { Invalidate(); m_host->artFocusChanged(false); }

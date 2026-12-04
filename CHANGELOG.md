@@ -1,5 +1,45 @@
 # Changelog
 
+## 1.3.0 (2026-12-04)
+
+Settings from 1.2.x carry over. Going back to 1.2.x afterwards starts each Facet Browser panel
+with the default layout; the Preferences settings (columns, filters, statistics) are kept.
+
+### New
+
+- Facet Browser starts where you left it: each pane's selection and scroll position, and the
+  search text, come back when foobar2000 starts. While the library is still loading, the selection
+  is applied as soon as its items are there
+- Faster start: the panes fill as soon as foobar2000 has loaded the library, instead of waiting
+  another 0.4 s, and reading the library is about 15% faster. With an 18,000-track library the
+  panes and covers are there about 0.24 s after foobar2000 starts (was about 0.64 s)
+- `$stripbranchprefix{...}` and `$swapbranchprefix{...}` for column patterns: remove *The* / *A*
+  from, or move it to the end of, every value of a multi-value tag (`$stripprefix()` only changes
+  the first). Autoplaylists made from such an item still find the tracks
+- Colours in column patterns, as in foobar2000's playlist view: `$rgb()`, `$hsl()`, `$blend()`
+  and `$transition()`, with a second colour for selected rows. A colour before a multi-value field
+  applies to each value
+- Statistics can be dimmed, highlighted or coloured: *Preferences › Facet Browser › Statistics ›
+  Style*, a pattern with `%value%` and `%statistic%`, e.g. `<%value%>` dims them all
+- A **×** in the search box clears the search, like Esc
+- Type-to-find also works in album art panes, by the first label line
+- *Middle click* action, chosen in the action button's **▾** menu, separate from the double-click
+  action (e.g. double-click adds, middle-click sends). It acts on the clicked item, or on the
+  selection when a selected item is clicked. *Nothing* by default, which keeps middle-drag
+  scrolling
+
+### Fixed
+
+- Statistic columns were sized for the longest value the statistic could ever have (e.g. Duration
+  for "00d 00:00:00"), so they were much wider than their values. They now fit their widest value
+  in the pane, or their title. Columns you resize yourself keep your width
+- Column titles used the small default Windows font instead of the list font from Preferences, so
+  the headers were shorter than the playlist's
+- Typing to find an item: the summary item (*All (...)*) no longer catches every word starting
+  with A, and typing more than two letters works again. Keys typed in a row are measured from when
+  they were pressed, and the panes to the right update once typing pauses instead of after every
+  key
+
 ## 1.2.1 (2026-12-03)
 
 Settings from 1.2.0 carry over.

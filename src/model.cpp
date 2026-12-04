@@ -12,13 +12,93 @@ namespace fb {
 		return { field };
 	}
 
+	static const char kBranchBegin = '\x05';   // + 'A' + function index: a branch function's region starts
+	static const char kBranchEnd = '\x06';
+
+	// foobar2000 colour codes, as $rgb() and the like write them: \x03BBGGRR\x03, \x03BBGGRR|BBGGRR\x03
+	// (the second colour for selected rows), \x03\x03 (back to the normal colour).
+	static const char kColour = '\x03';
+	// c at a colour code's first \x03: the position after its closing \x03 (the end if there is none)
+	static const char* skipColour(const char* c) {
+		const char* e = strchr(c + 1, kColour);
+		return e ? e + 1 : c + strlen(c);
+	}
+
+	static bool hasColourFunction(const char* pattern) {
+		pfc::string8 lower;
+		for (const char* p = pattern; *p; ++p) lower.add_byte((char)tolower((unsigned char)*p));
+		for (const char* fn : { "$rgb(", "$hsl(", "$blend(", "$transition(" }) if (strstr(lower.c_str(), fn)) return true;
+		return false;
+	}
+
+	static const char* matchBranchFn(const char* p, bool& swap) {
+		static const char* names[] = { "$stripbranchprefix{", "$swapbranchprefix{" };
+		for (int k = 0; k < 2; ++k) {
+			const size_t len = strlen(names[k]);
+			if (_strnicmp(p, names[k], len) == 0) { swap = k == 1; return p + len; }
+		}
+		return nullptr;
+	}
+
+	// The arguments of a branch function, up to its closing brace: split at commas outside parentheses
+	// and 'quotes'. Returns the position after the brace, or nullptr if there is none.
+	static const char* branchArgs(const char* p, std::vector<pfc::string8>& args) {
+		args.assign(1, pfc::string8());
+		int depth = 0;
+		bool quoted = false;
+		for (; *p; ++p) {
+			const char c = *p;
+			if (c == '\'') quoted = !quoted;
+			else if (!quoted) {
+				if (c == '(') depth++;
+				else if (c == ')' && depth > 0) depth--;
+				else if (c == '}' && depth == 0) return p + 1;
+				else if (c == ',' && depth == 0) { args.emplace_back(); continue; }
+			}
+			args.back().add_byte(c);
+		}
+		return nullptr;
+	}
+
+	static pfc::string8 trimPrefix(const pfc::string8& s) {
+		pfc::string8 out;
+		for (const char* c = s.c_str(); *c; ++c) if (*c != '\'') out.add_byte(*c);   // 'quoted' prefixes
+		size_t a = 0, b = out.length();
+		while (a < b && out[a] == ' ') ++a;
+		while (b > a && out[b - 1] == ' ') --b;
+		return pfc::string8(out.c_str() + a, b - a);
+	}
+
 	// %<name>% means "one entry per value" (as in Facets); map it to $meta_sep with a
 	// separator that is split again after formatting. Fields with fallbacks become
 	// $if2($meta_sep(a,sep),$if2($meta_sep(b,sep),...)).
-	static pfc::string8 expandFields(const char* pattern) {
+	static pfc::string8 expandFields(const char* pattern, std::vector<BranchFn>* fns) {
 		pfc::string8 out;
 		const char* p = pattern;
 		while (*p) {
+			bool swap = false;
+			if (const char* inner = matchBranchFn(p, swap)) {
+				std::vector<pfc::string8> args;
+				const char* after = branchArgs(inner, args);
+				if (after && fns && fns->size() < 26) {
+					BranchFn fn;
+					fn.swap = swap;
+					for (size_t k = 1; k < args.size(); ++k) { pfc::string8 pre = trimPrefix(args[k]); if (!pre.is_empty()) fn.prefixes.push_back(pre); }
+					if (fn.prefixes.empty()) fn.prefixes = { "A", "The" };
+					const char tag = (char)('A' + fns->size());
+					fns->push_back(fn);
+					out.add_byte(kBranchBegin); out.add_byte(tag);
+					out << expandFields(args[0], fns);
+					out.add_byte(kBranchEnd);
+					p = after;
+					continue;
+				}
+				if (after) {   // no place to record it (e.g. only checking that the pattern compiles)
+					out << expandFields(args[0], fns);
+					p = after;
+					continue;
+				}
+			}
 			if (p[0] == '%' && p[1] == '<') {
 				const char* end = strstr(p + 2, ">%");
 				if (end) {
@@ -60,19 +140,74 @@ namespace fb {
 		return out;
 	}
 
-	pfc::string8 expandMultiValue(const char* pattern) {
+	pfc::string8 expandMultiValue(const char* pattern, std::vector<BranchFn>* fns) {
 		// "A|B": every track is listed under the value of A and under the value(s) of B
 		pfc::string8 out;
 		bool first = true;
 		for (auto& piece : splitPipe(pattern)) {
 			if (!first) out.add_byte(kValueSep);
 			first = false;
-			out << expandFields(piece);
+			out << expandFields(piece, fns);
+		}
+		return out;
+	}
+
+	static pfc::string8 branchValue(const pfc::string8& v, const BranchFn& fn) {
+		for (auto& pre : fn.prefixes) {
+			const size_t n = pre.length();
+			if (v.length() > n + 1 && _strnicmp(v.c_str(), pre.c_str(), n) == 0 && v[n] == ' ') {
+				pfc::string8 rest(v.c_str() + n + 1);
+				if (!fn.swap) return rest;
+				return PFC_string_formatter() << rest << ", " << pfc::string8(v.c_str(), n);
+			}
+		}
+		return v;
+	}
+
+	// Each value inside a marked region gets its prefix stripped or swapped; the markers go.
+	void applyBranchFns(pfc::string8& s, const std::vector<BranchFn>& fns) {
+		if (fns.empty() || !strchr(s.c_str(), kBranchBegin)) return;
+		pfc::string8 out;
+		int active = -1;
+		size_t segStart = 0;
+		auto finish = [&] {
+			if (active < 0 || active >= (int)fns.size()) return;
+			pfc::string8 v(out.c_str() + segStart, out.length() - segStart);
+			out.truncate(segStart);
+			out << branchValue(v, fns[active]);
+		};
+		for (const char* c = s.c_str(); *c; ++c) {
+			if (*c == kBranchBegin && c[1]) { finish(); active = c[1] - 'A'; ++c; segStart = out.length(); continue; }
+			if (*c == kBranchEnd) { finish(); active = -1; continue; }
+			if (*c == kValueSep && active >= 0) { finish(); out.add_byte(*c); segStart = out.length(); continue; }
+			out.add_byte(*c);
+		}
+		finish();
+		s = out;
+	}
+
+	std::vector<pfc::string8> branchSources(const char* pattern, const pfc::string8& value) {
+		std::vector<BranchFn> fns;
+		expandMultiValue(pattern, &fns);
+		std::vector<pfc::string8> out{ value };
+		for (auto& fn : fns) {
+			for (auto& pre : fn.prefixes) {
+				pfc::string8 src;
+				if (!fn.swap) src = PFC_string_formatter() << pre << " " << value;
+				else {
+					// "Beatles, The" <- "The Beatles"
+					const pfc::string8 tail = PFC_string_formatter() << ", " << pre;
+					if (value.length() > tail.length() && pfc::stringEqualsI_ascii(value.c_str() + value.length() - tail.length(), tail))
+						src = PFC_string_formatter() << pre << " " << pfc::string8(value.c_str(), value.length() - tail.length());
+				}
+				if (!src.is_empty() && std::find(out.begin(), out.end(), src) == out.end()) out.push_back(src);
+			}
 		}
 		return out;
 	}
 
 	bool patternHasMarkers(const char* pattern) {
+		if (hasColourFunction(pattern)) return true;
 		for (const char* p = pattern; *p; ++p) {
 			if (p[0] == '%' && p[1] == '<') {
 				const char* end = strstr(p + 2, ">%");
@@ -85,14 +220,27 @@ namespace fb {
 
 	pfc::string8 stripMarkers(const char* s) {
 		pfc::string8 out;
-		for (const char* c = s; *c; ++c) if (*c != '<' && *c != '>') out.add_byte(*c);
+		for (const char* c = s; *c; ++c) {
+			if (*c == kColour) { c = skipColour(c) - 1; continue; }
+			if (*c != '<' && *c != '>') out.add_byte(*c);
+		}
 		return out;
 	}
+
+	bool hasMarkup(const char* s) { return strchr(s, '<') || strchr(s, '>') || strchr(s, kColour); }
 
 	// A value that is empty, or only dim/highlight markers in a column that uses them: not listed.
 	static bool isBlank(const char* s, size_t len, bool markers) {
 		if (!markers) return len == 0;
-		for (size_t i = 0; i < len; ++i) if (s[i] != '<' && s[i] != '>') return false;
+		for (size_t i = 0; i < len; ++i) {
+			if (s[i] == kColour) {   // skip the colour code
+				size_t j = i + 1;
+				while (j < len && s[j] != kColour) ++j;
+				i = j;
+				continue;
+			}
+			if (s[i] != '<' && s[i] != '>') return false;
+		}
 		return true;
 	}
 
@@ -103,6 +251,7 @@ namespace fb {
 	static std::vector<pfc::string8> splitValues(const char* s, bool markers = false) {
 		std::vector<pfc::string8> out;
 		int level = 0;   // markers: dim (< 0) or highlight (> 0) level reached by the values before
+		pfc::string8 colour;   // markers: the colour code in force after the values before
 		const char* start = s;
 		for (const char* c = s;; ++c) {
 			if (*c == kValueSep || *c == 0) {
@@ -116,6 +265,15 @@ namespace fb {
 						for (const char* x = v.c_str(); *x; ++x) { if (*x == '<') level--; else if (*x == '>') level++; }
 						for (int k = 0; k < -level; ++k) w.add_byte('>');
 						for (int k = 0; k < level; ++k) w.add_byte('<');
+						// $rgb(...)%<artist>%: every artist in that colour, not only the first
+						if (!colour.is_empty() && v[0] != kColour) { pfc::string8 cw = colour; cw << w; w = cw; }
+						for (const char* x = v.c_str(); *x; ) {
+							if (*x != kColour) { ++x; continue; }
+							const char* e = skipColour(x);
+							colour = pfc::string8(x, e - x);
+							if (colour.length() == 2) colour.reset();   // \x03\x03: the normal colour again
+							x = e;
+						}
 						v = w;
 					}
 					if (!isBlank(v.c_str(), v.length(), markers) && std::find(out.begin(), out.end(), v) == out.end()) out.push_back(v);
@@ -298,7 +456,7 @@ namespace fb {
 				const auto& cs = panes[p].columns[c];
 				if (cs.folder) { anyFolder = true; continue; }
 				ColumnJob col{ p, c };
-				if (!compiler->compile(col.script, expandMultiValue(cs.pattern))) {
+				if (!compiler->compile(col.script, expandMultiValue(cs.pattern, &col.fns))) {
 					error = PFC_string_formatter() << "The pattern of column \"" << cs.name << "\" has an error: " << cs.pattern;
 					return false;
 				}
@@ -434,8 +592,10 @@ namespace fb {
 		if (!cols.empty()) {
 			auto db = metadb_v2::get();
 			db->queryMultiParallel_(m_tracks, [&](size_t idx, const metadb_v2::rec_t& rec) {
-				for (size_t k = 0; k < cols.size(); ++k)
+				for (size_t k = 0; k < cols.size(); ++k) {
 					db->formatTitle_v2(m_tracks[idx], rec, nullptr, raw[k][idx], cols[k].script, nullptr);
+					applyBranchFns(raw[k][idx], cols[k].fns);
+				}
 			});
 		}
 		if (anyFolder) ensureLocations();
@@ -473,12 +633,40 @@ namespace fb {
 		m_custom.assign(customs.size(), std::vector<double>(n, NAN));
 		std::vector<std::vector<pfc::string8>> raw(cols.size(), std::vector<pfc::string8>(n));
 		std::vector<pfc::string8> rawInfo(n);
+		// where each info field starts in rawInfo, and its length
+		struct InfoFields { uint32_t start[12]; uint32_t len[12]; };
+		std::vector<InfoFields> fields(n);
+		m_info.assign(n, TrackInfo());
 		std::vector<uint64_t> created(wantCreated ? n : 0, 0);
 		auto db = metadb_v2::get();
 		db->queryMultiParallel_(tracks, [&](size_t idx, const metadb_v2::rec_t& rec) {
-			for (size_t k = 0; k < cols.size(); ++k)
+			for (size_t k = 0; k < cols.size(); ++k) {
 				db->formatTitle_v2(tracks[idx], rec, nullptr, raw[k][idx], cols[k].script, nullptr);
+				applyBranchFns(raw[k][idx], cols[k].fns);
+			}
 			db->formatTitle_v2(tracks[idx], rec, nullptr, rawInfo[idx], infoScript, nullptr);
+			{
+				InfoFields& fl = fields[idx];
+				const char* s = rawInfo[idx].c_str();
+				size_t k = 0, start = 0;
+				for (size_t c = 0;; ++c) {
+					if (s[c] == kInfoSep || s[c] == 0) {
+						if (k < 12) { fl.start[k] = (uint32_t)start; fl.len[k] = (uint32_t)(c - start); ++k; }
+						if (s[c] == 0) break;
+						start = c + 1;
+					}
+				}
+				for (; k < 12; ++k) { fl.start[k] = (uint32_t)rawInfo[idx].length(); fl.len[k] = 0; }
+				// the numbers stop at the separator by themselves
+				auto& ti = m_info[idx];
+				ti.length = atof(s + fl.start[0]);
+				ti.size = _strtoui64(s + fl.start[1], nullptr, 10);
+				ti.bitrate = (uint32_t)strtoul(s + fl.start[2], nullptr, 10);
+				ti.plays = (uint32_t)strtoul(s + fl.start[8], nullptr, 10);
+				ti.rating = (uint32_t)strtoul(s + fl.start[9], nullptr, 10);
+				ti.lossless = fl.len[10] == 8 && _strnicmp(s + fl.start[10], "lossless", 8) == 0;
+				ti.peak = fl.len[11] == 0 ? -1 : atof(s + fl.start[11]);
+			}
 			if (!customScripts.empty()) {
 				pfc::string8 v;
 				for (size_t k = 0; k < customScripts.size(); ++k) {
@@ -504,39 +692,31 @@ namespace fb {
 		for (size_t p = 0; p < panes.size(); ++p) all[p] = p;
 		buildPanes(panes, all, cols, raw);
 
-		m_info.assign(n, TrackInfo());
 		m_text.assign(1, pfc::string8());
-		std::unordered_map<std::string, uint32_t> textIds;
+		// keys point into rawInfo (or the created times below), which outlive the map
+		std::unordered_map<std::string_view, uint32_t> textIds;
+		textIds.reserve(n);
 		auto textId = [&](const char* v, size_t len) -> uint32_t {
 			if (len == 0) return 0;
-			std::string key(v, len);
+			std::string_view key(v, len);
 			auto it = textIds.find(key);
 			if (it != textIds.end()) return it->second;
 			const uint32_t id = (uint32_t)m_text.size();
 			m_text.push_back(pfc::string8(v, len));
-			textIds.emplace(std::move(key), id);
+			textIds.emplace(key, id);
 			return id;
 		};
 		for (size_t t = 0; t < n; ++t) {
-			std::vector<pfc::string8> f;
 			const char* s = rawInfo[t].c_str();
-			const char* start = s;
-			for (const char* c = s;; ++c) {
-				if (*c == kInfoSep || *c == 0) { f.emplace_back(start, c - start); if (*c == 0) break; start = c + 1; }
-			}
-			f.resize(12);
+			const InfoFields& fl = fields[t];
 			auto& ti = m_info[t];
-			ti.length = atof(f[0]);
-			ti.size = _strtoui64(f[1], nullptr, 10);
-			ti.bitrate = (uint32_t)strtoul(f[2], nullptr, 10);
-			ti.added = textId(f[3], f[3].length()); ti.firstPlayed = textId(f[4], f[4].length()); ti.lastPlayed = textId(f[5], f[5].length());
-			ti.date = textId(f[6], f[6].length()); ti.modified = textId(f[7], f[7].length());
-			ti.plays = (uint32_t)strtoul(f[8], nullptr, 10);
-			ti.rating = (uint32_t)strtoul(f[9], nullptr, 10);
-			ti.lossless = pfc::stringEqualsI_ascii(f[10], "lossless");
-			ti.peak = f[11].is_empty() ? -1 : atof(f[11]);
+			ti.added = textId(s + fl.start[3], fl.len[3]); ti.firstPlayed = textId(s + fl.start[4], fl.len[4]); ti.lastPlayed = textId(s + fl.start[5], fl.len[5]);
+			ti.date = textId(s + fl.start[6], fl.len[6]); ti.modified = textId(s + fl.start[7], fl.len[7]);
 		}
-		if (wantCreated) for (size_t t = 0; t < n; ++t) { const pfc::string8 c = formatFileTime(created[t]); m_info[t].created = textId(c, c.length()); }
+		if (wantCreated) {
+			std::vector<pfc::string8> createdText(n);
+			for (size_t t = 0; t < n; ++t) { createdText[t] = formatFileTime(created[t]); m_info[t].created = textId(createdText[t], createdText[t].length()); }
+		}
 		return true;
 	}
 
@@ -652,12 +832,14 @@ namespace fb {
 		pv.patternReady = true;
 		pv.patternKeys.clear();
 		titleformat_object::ptr script;
-		if (!*pattern || !titleformat_compiler::get()->compile(script, expandMultiValue(pattern))) return;
+		std::vector<BranchFn> fns;
+		if (!*pattern || !titleformat_compiler::get()->compile(script, expandMultiValue(pattern, &fns))) return;
 		const size_t n = m_tracks.get_count();
 		std::vector<pfc::string8> raw(n);
 		auto db = metadb_v2::get();
 		db->queryMultiParallel_(m_tracks, [&](size_t idx, const metadb_v2::rec_t& rec) {
 			db->formatTitle_v2(m_tracks[idx], rec, nullptr, raw[idx], script, nullptr);
+			applyBranchFns(raw[idx], fns);
 		});
 		// an item sorts by the lowest value among its tracks
 		pv.patternKeys.assign(pv.names.size(), std::wstring());
@@ -665,7 +847,10 @@ namespace fb {
 		for (size_t t = 0; t < n; ++t) {
 			if (pv.offsets[t] == pv.offsets[t + 1]) continue;
 			pfc::string8 s;
-			for (const char* c = raw[t].c_str(); *c; ++c) if (*c != '<' && *c != '>') s.add_byte(*c == kValueSep ? ' ' : *c);
+			for (const char* c = raw[t].c_str(); *c; ++c) {
+				if (*c == kColour) { c = skipColour(c) - 1; continue; }
+				if (*c != '<' && *c != '>') s.add_byte(*c == kValueSep ? ' ' : *c);
+			}
 			const std::wstring k = pfc::stringcvt::string_wide_from_utf8(s).get_ptr();
 			for (uint32_t j = pv.offsets[t]; j < pv.offsets[t + 1]; ++j) {
 				const uint32_t id = pv.ids[j];

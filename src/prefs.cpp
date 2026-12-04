@@ -48,6 +48,7 @@ namespace fb {
 			MSG_WM_SIZE(OnSize)
 			COMMAND_HANDLER_EX(IDC_SELPL, EN_CHANGE, OnEdit)
 			COMMAND_HANDLER_EX(IDC_SORT, EN_CHANGE, OnEdit)
+			COMMAND_HANDLER_EX(IDC_STATSTYLE, EN_CHANGE, OnEdit)
 		END_MSG_MAP()
 
 		t_uint32 get_state() override {
@@ -58,6 +59,7 @@ namespace fb {
 		void apply() override {
 			setSelectionPlaylist(getText(GetDlgItem(IDC_SELPL)));
 			setSortPattern(getText(GetDlgItem(IDC_SORT)));
+			setStatStyle(getText(GetDlgItem(IDC_STATSTYLE)));
 			m_changed = false;
 			m_callback->on_state_changed();
 			notifyGlobalsChanged();
@@ -67,6 +69,7 @@ namespace fb {
 				auto g = pfc::autoToggle(m_loading, true);
 				setText(GetDlgItem(IDC_SELPL), "Library selection");
 				setText(GetDlgItem(IDC_SORT), "%path_sort%");
+				setText(GetDlgItem(IDC_STATSTYLE), "");
 			}
 			Changed();
 		}
@@ -76,9 +79,15 @@ namespace fb {
 			auto g = pfc::autoToggle(m_loading, true);
 			setText(GetDlgItem(IDC_SELPL), getSelectionPlaylist());
 			setText(GetDlgItem(IDC_SORT), getSortPattern());
+			setText(GetDlgItem(IDC_STATSTYLE), getStatStyle());
 			setText(GetDlgItem(IDC_HELP_GENERAL),
 				"Playlist: the playlist the Send to / Add to selection playlist actions fill.\r\n"
 				"Sort pattern: the order in which tracks are sent to playlists, as title formatting.\r\n\r\n"
+				"Style: how statistic columns look in list panes, as title formatting. %value% is the text "
+				"shown, %statistic% the statistic's name. Leave it empty for plain text. Examples:\r\n"
+				"    <%value%>   dimmed\r\n"
+				"    $rgb(230,160,60)%value%   in a colour\r\n"
+				"    $if($stricmp(%statistic%,Played),>%value%<,%value%)   only Played highlighted\r\n\r\n"
 				"Columns, filters and custom statistics are defined on the pages below Facet Browser.");
 			m_dark.AddDialogWithControls(*this);
 			Layout();
@@ -88,7 +97,7 @@ namespace fb {
 		void Layout() {
 			CRect client; GetClientRect(client);
 			if (client.IsRectEmpty()) return;
-			const CSize sz = pageDlu(*this, 240, 120);
+			const CSize sz = pageDlu(*this, 240, 190);
 			const int W = sz.cx;
 			{
 				DluPlacer place(*this);
@@ -97,7 +106,10 @@ namespace fb {
 				place(IDC_SELPL, 52, 13, W - 7 - 52, 13);
 				place(IDC_LBL_SORT, 7, 32, 44, 8);
 				place(IDC_SORT, 52, 30, W - 7 - 52, 13);
-				place(IDC_HELP_GENERAL, 0, 58, W, sz.cy - 58);
+				place(IDC_GRP_STATS, 0, 56, W, 32);
+				place(IDC_LBL_STATSTYLE, 7, 71, 44, 8);
+				place(IDC_STATSTYLE, 52, 69, W - 7 - 52, 13);
+				place(IDC_HELP_GENERAL, 0, 96, W, sz.cy - 96);
 			}
 			Invalidate();
 		}

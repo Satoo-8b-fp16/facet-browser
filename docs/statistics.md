@@ -56,6 +56,23 @@ number for each track, and how to combine the numbers of a row's tracks.
 - Custom statistics are listed below the built-in ones and can be sorted by like them.
   Rows without a number sort below every number.
 
+## Colours
+
+Statistic columns can be dimmed, highlighted or coloured with the **Style** setting in
+*Preferences › Media Library › Facet Browser*. It's title formatting with two fields:
+`%value%` is the text the cell shows and `%statistic%` the statistic's name. Leave it empty for
+plain text. Examples:
+
+| Style | Result |
+|:--|:--|
+| `<%value%>` | every statistic dimmed |
+| `$rgb(230,160,60)%value%` | every statistic in orange |
+| `$if($stricmp(%statistic%,Played),>%value%<,%value%)` | only *Played* highlighted |
+| `$if($stricmp(%statistic%,Duration),$rgb(120,200,120),<)%value%` | *Duration* green, the rest dimmed |
+
+The style applies to list panes, including the summary item, in every Facet Browser panel.
+See [Panes › Colours](panes#colours) for the colour functions.
+
 ## Sorting
 
 Click a statistic's column title to sort by it. Use *header menu › Sort by* to sort by a
