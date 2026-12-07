@@ -96,6 +96,8 @@ namespace fb {
 		private IGlobalsListener
 	{
 	public:
+		// libPPUI's IListControlOwnerDataSource has its own Action (since SDK 2026-12-03); here Action is ours
+		using Action = fb::Action;
 		DECLARE_WND_CLASS_EX(L"FacetBrowser", 0, -1);
 
 		CFacetBrowser(ui_element_config::ptr cfg, ui_element_instance_callback::ptr callback);

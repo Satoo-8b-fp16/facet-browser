@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.4 (2026-12-07)
+
+### Changed
+
+- Built with foobar2000 SDK 2026-12-03 (was 2026-10-01), which fixes many bugs throughout the SDK,
+  including its list control used by the panes
+
 ## 1.3.3 (2026-12-07)
 
 ### Changed

@@ -1,6 +1,6 @@
 # Facet Browser for foobar2000
 
-**Version 1.3.3** · Created by **Faris Aljanubi** · Licence: [GPL-3.0](LICENSE) · **[Documentation](https://faljanubi.github.io/facet-browser/)**
+**Version 1.3.4** · Created by **Faris Aljanubi** · Licence: [GPL-3.0](LICENSE) · **[Documentation](https://faljanubi.github.io/facet-browser/)**
 
 ![Facet Browser in foobar2000's dark mode](docs/screenshots/dark.png)
 
@@ -69,7 +69,7 @@ and colour scheme. It is an independent reimplementation and contains no code fr
 
 Requirements: Windows 10/11 and **Visual Studio 2022** or **Build Tools for Visual Studio 2022**
 with the *Desktop development with C++* workload (MSVC v143 + Windows SDK).
-The foobar2000 SDK (2026-10-01) and WTL 10 are included in `third_party/`.
+The foobar2000 SDK (2026-12-03) and WTL 10 are included in `third_party/`.
 
 ```bat
 build.cmd
@@ -91,7 +91,7 @@ src/
   artgrid.*      album art pane (custom-drawn grid, background cover loading via WIC)
   foo_facet_browser.rc   dialog + version resource
 third_party/
-  foobar2000_sdk/   foobar2000 SDK 2026-10-01 (BSD-style licence, see sdk-license.txt)
+  foobar2000_sdk/   foobar2000 SDK 2026-12-03 (BSD-style licence, see sdk-license.txt)
   wtl/              Windows Template Library 10 (MS-PL, see MS-PL.txt)
 ```
 
