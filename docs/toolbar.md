@@ -10,7 +10,7 @@ nav_order: 6
 [Library v] [Filter v] [Search..................] [Send to selection playlist v] [?]
 ```
 
-Right-click an empty part of the toolbar (or one of its buttons) to hide it, move it to the
+Right-click one of the toolbar's buttons to hide the toolbar, move it to the
 top, or hide single items: **Source button**, **Filter button**, **Search box**, **Action
 button** and **Help button**. The others close up. To bring a hidden toolbar back, right-click
 a column header › **Show toolbar**.
@@ -75,7 +75,7 @@ Search works on top of the source and the active filters.
 ## Action button
 
 The button shows the action that runs when you **double-click** an item, press **Enter**, or
-click the button itself. Click the **▾** part to choose a different action:
+click the button's name. Click the **▾** after the name to choose a different action:
 
 | Action | Effect |
 |:--|:--|

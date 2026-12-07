@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.3 (2026-12-07)
+
+### Changed
+
+- The toolbar looks like Facets': its buttons and search box fill the framed bar edge to edge,
+  separated by single lines, instead of floating with gaps around them
+- The action button's **▾** sits right after the action's name, like *Library ▾* and *Filter ▾*,
+  without a divider. Clicking the name runs the action; clicking the ▾ (or right of it) opens the menu
+
 ## 1.3.2 (2026-12-07)
 
 ### Changed

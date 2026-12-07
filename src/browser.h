@@ -150,6 +150,9 @@ namespace fb {
 			COMMAND_HANDLER_EX(IDC_SEARCH, CBN_DROPDOWN, OnSearchDropDown)
 			NOTIFY_HANDLER_EX(IDC_ACTION, BCN_DROPDOWN, OnActionDropDown)
 			NOTIFY_CODE_HANDLER_EX(NM_CUSTOMDRAW, OnButtonCustomDraw)
+		ALT_MSG_MAP(3) // action button: a press on the triangle (or right of it) opens the menu
+			MSG_WM_LBUTTONDOWN(OnActionLButtonDown)
+			MSG_WM_LBUTTONDBLCLK(OnActionLButtonDown)
 		ALT_MSG_MAP(2) // search combo: repaint its frame in the border colour
 			MESSAGE_HANDLER_EX(WM_PAINT, OnSearchComboPaint)
 			MESSAGE_HANDLER_EX(WM_COMMAND, OnSearchComboCommand)
@@ -413,6 +416,8 @@ namespace fb {
 		CComboBox m_search;
 		CContainedWindowT<CEdit> m_searchEdit;
 		CContainedWindow m_searchCombo;
+		CContainedWindow m_actionSub;
+		void OnActionLButtonDown(UINT flags, CPoint pt);
 		LRESULT OnSearchComboPaint(UINT msg, WPARAM wp, LPARAM lp);
 		// The x at the right end of the search box, shown while it has text: clears it, like Esc.
 		CRect SearchClearRect() const;

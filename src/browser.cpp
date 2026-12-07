@@ -226,7 +226,7 @@ namespace fb {
 
 	CFacetBrowser::CFacetBrowser(ui_element_config::ptr cfg, ui_element_instance_callback::ptr callback)
 		: playlist_callback_single_impl_base(flag_on_items_added | flag_on_items_removed | flag_on_items_modified | flag_on_items_replaced | flag_on_playlist_switch),
-		m_callback(callback), m_cfg(parseConfig(cfg)), m_searchEdit(this, 1), m_searchCombo(this, 2) { TakeCustomNames(); }
+		m_callback(callback), m_cfg(parseConfig(cfg)), m_searchEdit(this, 1), m_searchCombo(this, 2), m_actionSub(this, 3) { TakeCustomNames(); }
 
 	CFacetBrowser::~CFacetBrowser() {}
 
@@ -259,6 +259,7 @@ namespace fb {
 		if (m_search.GetComboBoxInfo(&info) && info.hwndItem) {
 			m_searchEdit.SubclassWindow(info.hwndItem);
 		m_searchCombo.SubclassWindow(m_search);
+		m_actionSub.SubclassWindow(m_btnAction);
 			CEdit(info.hwndItem).SetCueBannerText(L"Search", TRUE);
 		}
 		// toolbar buttons are drawn by OnButtonCustomDraw (the themed ones have a white edge in dark mode)
@@ -734,7 +735,14 @@ namespace fb {
 		TEXTMETRIC tm = {}; dc.GetTextMetrics(&tm);
 		dc.SelectFont(old);
 		const int dpi = QueryScreenDPI(*this);
-		m_toolbarH = tm.tmHeight + MulDiv(12, dpi, 96);
+		m_toolbarH = tm.tmHeight + MulDiv(8, dpi, 96);
+		// The bar is exactly as high as the search box, which gets its height from its font (a taller
+		// edit would show the text at the top), so all items share the bar's top and bottom lines.
+		// The bar's top (or bottom) line is the panes' frame line, hence one line less.
+		if (m_search.m_hWnd) {
+			CRect cr; m_search.GetWindowRect(cr);
+			if (cr.Height() > 0) m_toolbarH = cr.Height() - 1;   // frame lines are 1px (m_border)
+		}
 		m_gap = MulDiv(4, dpi, 96);
 		m_border = 1;                         // foobar2000's own frames are 1px at any scaling
 		m_grab = MulDiv(3, dpi, 96);          // extra pixels either side of a divider that still grab it
@@ -834,7 +842,11 @@ namespace fb {
 			const uint32_t items = m_cfg.toolbarItems;
 			if (m_cfg.toolbarBottom) { m_toolbarRect = CRect(rc.left, rc.bottom - m_toolbarH, rc.right, rc.bottom); area.bottom = m_toolbarRect.top; }
 			else { m_toolbarRect = CRect(rc.left, rc.top, rc.right, rc.top + m_toolbarH); area.top = m_toolbarRect.bottom; }
-			CRect bar = m_toolbarRect; bar.DeflateRect(m_gap, m_gap);
+			// Like Facets: the items fill the framed toolbar edge to edge. Each item draws a 1px frame in
+			// the line colour; the items overlap the toolbar's frame (shared with the panes' frame) and
+			// their neighbours by that line, so every edge is one single line.
+			CRect bar = m_toolbarRect;
+			if (!m_panes.empty()) { if (m_cfg.toolbarBottom) bar.top -= m_border; else bar.bottom += m_border; }
 			CClientDC dc(*this);
 			HFONT old = dc.SelectFont(m_callback->query_font_ex(ui_font_default));
 			auto textW = [&](CWindow w, int extra) {
@@ -843,7 +855,7 @@ namespace fb {
 				return sz.cx + MulDiv(extra, dpi, 96);
 			};
 			const int wSource = (items & TB_SOURCE) ? textW(m_btnSource, 40) : 0, wFilter = (items & TB_FILTER) ? textW(m_btnFilter, 40) : 0;   // + room for the drawn triangle
-			int wAction = (items & TB_ACTION) ? textW(m_btnAction, 44) : 0;
+			int wAction = (items & TB_ACTION) ? textW(m_btnAction, 40) : 0;   // like Source and Filter: label + drawn triangle
 			const int wHelp = (items & TB_HELP) ? MulDiv(26, dpi, 96) : 0;
 			const bool search = (items & TB_SEARCH) != 0;
 			dc.SelectFont(old);
@@ -853,26 +865,20 @@ namespace fb {
 			// so the search box keeps a usable size and nothing overlaps.
 			if (wAction) {
 				const int minSearch = search ? MulDiv(80, dpi, 96) : 0, minAction = MulDiv(44, dpi, 96);
-				const int room = bar.Width() - wSource - wFilter - wHelp - (shown - 1) * m_gap - minSearch;
+				const int room = bar.Width() - wSource - wFilter - wHelp + (shown - 1) * m_border - minSearch;
 				if (wAction > room) wAction = std::max(minAction, room);
 			}
 			// all toolbar items move in one go, so they repaint once
 			HDWP tb = BeginDeferWindowPos(5);
 			auto place = [&](CWindow w, int x, int y, int cx, int cy) { tb = ::DeferWindowPos(tb, w, NULL, x, y, cx, cy, SWP_NOZORDER | SWP_NOACTIVATE); };
 			int x = bar.left;
-			if (wSource) { place(m_btnSource, x, bar.top, wSource, bar.Height()); x += wSource + m_gap; }
-			if (wFilter) { place(m_btnFilter, x, bar.top, wFilter, bar.Height()); x += wFilter + m_gap; }
+			if (wSource) { place(m_btnSource, x, bar.top, wSource, bar.Height()); x += wSource - m_border; }
+			if (wFilter) { place(m_btnFilter, x, bar.top, wFilter, bar.Height()); x += wFilter - m_border; }
 			int right = bar.right;
-			if (wHelp) { place(m_btnHelp, right - wHelp, bar.top, wHelp, bar.Height()); right -= wHelp + m_gap; }
-			if (wAction) { place(m_btnAction, right - wAction, bar.top, wAction, bar.Height()); right -= wAction + m_gap; }
-			if (search) {
-				// a drop-down combo's window rect is its closed (edit) height, whatever height it is given
-				CRect cr; m_search.GetWindowRect(cr);
-				// Last item on the bar: the box reaches the toolbar's right frame line and draws its own
-				// border over it, so the drop-down arrow sits under the panes' scrollbar arrows.
-				if (right == bar.right) right = m_toolbarRect.right;
-				place(m_search, x, bar.top + (bar.Height() - cr.Height()) / 2, std::max(40, right - x), SearchDropHeight(bar.Height()));
-			}
+			if (wHelp) { place(m_btnHelp, right - wHelp, bar.top, wHelp, bar.Height()); right -= wHelp - m_border; }
+			if (wAction) { place(m_btnAction, right - wAction, bar.top, wAction, bar.Height()); right -= wAction - m_border; }
+			// a drop-down combo's window height is its closed (edit) height; the height given here includes the drop-down
+			if (search) place(m_search, x, bar.top, std::max(40, right - x), SearchDropHeight(bar.Height()));
 			EndDeferWindowPos(tb);
 		}
 
@@ -1100,7 +1106,7 @@ namespace fb {
 		const bool dark = m_callback->is_dark_mode();
 		const UINT st = cd->uItemState;
 		const LRESULT bstate = btn.SendMessage(BM_GETSTATE);
-		const bool pressed = (st & CDIS_SELECTED) || (bstate & BST_PUSHED);
+		const bool pressed = (st & CDIS_SELECTED) || (bstate & (BST_PUSHED | BST_DROPDOWNPUSHED));
 		const bool hot = (st & CDIS_HOT) != 0;
 		const bool disabled = (st & CDIS_DISABLED) != 0;
 		const COLORREF fill = pressed ? mixColor(bg, tx, dark ? 16 : 14) : hot ? mixColor(bg, tx, dark ? 9 : 7) : bg;
@@ -1121,18 +1127,10 @@ namespace fb {
 		};
 
 		CRect textRc = rc;
+		// The action button is a split button drawn like the drop-down buttons: "Send to playlist ▾",
+		// with no divider. Its drop-down part (set below) starts halfway between the label and the triangle.
 		const bool split = from == m_btnAction;
-		const bool drop = from == m_btnSource || from == m_btnFilter;
-		if (split) {
-			BUTTON_SPLITINFO si = {}; si.mask = BCSIF_SIZE;
-			int splitW = MulDiv(16, QueryScreenDPI(*this), 96);
-			if (btn.SendMessage(BCM_GETSPLITINFO, 0, (LPARAM)&si) && si.size.cx > 0) splitW = si.size.cx;
-			CRect arrowRc(rc.right - splitW, rc.top, rc.right, rc.bottom);
-			if (bstate & BST_DROPDOWNPUSHED) { CRect a = arrowRc; a.DeflateRect(m_border, m_border); dc.FillSolidRect(a, mixColor(bg, tx, dark ? 16 : 14)); }
-			dc.FillSolidRect(CRect(arrowRc.left, rc.top + m_border, arrowRc.left + m_border, rc.bottom - m_border), LineColor());
-			triangle((arrowRc.left + arrowRc.right) / 2, (rc.top + rc.bottom) / 2);
-			textRc.right = arrowRc.left;
-		}
+		const bool drop = from == m_btnSource || from == m_btnFilter || split;
 
 		CString text; btn.GetWindowText(text);
 		HFONT old = dc.SelectFont(btn.GetFont());
@@ -1148,6 +1146,13 @@ namespace fb {
 			CRect t(left, textRc.top, left + textW, textRc.bottom);
 			dc.DrawText(text, text.GetLength(), t, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
 			triangle(t.right + gap + triH, (rc.top + rc.bottom) / 2);
+			if (split) {
+				// clicks on the triangle and to its right open the menu; on the label they run the action
+				BUTTON_SPLITINFO si = {}; si.mask = BCSIF_SIZE;
+				btn.SendMessage(BCM_GETSPLITINFO, 0, (LPARAM)&si);
+				const int want = std::max(1, (int)(rc.right - (t.right + gap / 2)));
+				if (si.size.cx != want) { si.mask = BCSIF_SIZE; si.size.cx = want; si.size.cy = 0; btn.SendMessage(BCM_SETSPLITINFO, 0, (LPARAM)&si); }
+			}
 		} else {
 			dc.DrawText(text, text.GetLength(), textRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
 		}
@@ -1205,8 +1210,10 @@ namespace fb {
 
 	void CFacetBrowser::SetSearchMargin() {
 		if (!m_searchEdit.m_hWnd) return;
-		const int w = MulDiv(18, QueryScreenDPI(m_searchEdit), 96);
-		m_searchEdit.SetMargins(LOWORD(m_searchEdit.GetMargins()), w);
+		// left: a little space between the box's line and the text (the font-based default can be 0);
+		// right: room for the x
+		const int dpi = QueryScreenDPI(m_searchEdit);
+		m_searchEdit.SetMargins(MulDiv(4, dpi, 96), MulDiv(18, dpi, 96));
 	}
 
 	void CFacetBrowser::ClearSearch() {
@@ -1332,6 +1339,21 @@ namespace fb {
 		}
 		UpdateToolbarText();
 		RebuildSource();
+	}
+
+	// The split button's own drop-down area stops a few pixels short of its right edge; a press
+	// anywhere from the triangle's area (its width is the split size set when drawing) to the edge opens the menu.
+	void CFacetBrowser::OnActionLButtonDown(UINT, CPoint pt) {
+		CRect rc; m_btnAction.GetClientRect(rc);
+		BUTTON_SPLITINFO si = {}; si.mask = BCSIF_SIZE;
+		if (m_btnAction.SendMessage(BCM_GETSPLITINFO, 0, (LPARAM)&si) && si.size.cx > 0 && pt.x >= rc.right - si.size.cx) {
+			m_btnAction.SetFocus();
+			m_btnAction.SendMessage(BCM_SETDROPDOWNSTATE, TRUE);
+			OnActionDropDown(nullptr);
+			m_btnAction.SendMessage(BCM_SETDROPDOWNSTATE, FALSE);
+			return;
+		}
+		SetMsgHandled(FALSE);
 	}
 
 	LRESULT CFacetBrowser::OnActionDropDown(LPNMHDR) {
