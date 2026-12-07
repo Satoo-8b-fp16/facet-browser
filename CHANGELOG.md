@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.3.2 (2026-12-07)
+
+### Changed
+
+- Column titles use the *Default* font from Preferences, like the playlist's column titles
+  (1.3.0 used the *Lists* font)
+- When nothing is to the right of the search box, it reaches the toolbar's right edge, so its
+  drop-down arrow lines up with the panes' scrollbar arrows
+
+### Fixed
+
+- A click on the line between two column titles saved that column's width even when the width
+  didn't change. From then on the column kept that width instead of sharing the pane's width
+  when the window was resized. Only a drag or double-click that changes the width saves it now;
+  *Columns › Reset column widths* clears widths saved before
+
 ## 1.3.1 (2026-12-04)
 
 ### Changed

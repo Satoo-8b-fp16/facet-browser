@@ -15,7 +15,7 @@ namespace fb {
 		std::function<bool(size_t)> hasChildren;   // draw "›" on row
 		std::function<bool(size_t)> isSummary;     // row is the "All (...)" item
 		std::function<bool(CPoint)> isSplitterZone;   // screen point is on/next to a pane divider
-		std::function<void(int)> columnResized;      // the user dragged or double-clicked a column divider
+		std::function<void(int, int)> columnResized;   // the user dragged or double-clicked a column divider: column, its width before
 		std::function<pfc::string8(size_t, size_t)> markupText;   // cell text with dim/highlight markers, or "" to draw normally
 		std::function<void(bool)> focusChanged;      // got (true) or lost (false) the keyboard focus
 		std::function<void(size_t, size_t)> columnDragged;   // a column title was dragged from one position to another
@@ -25,6 +25,7 @@ namespace fb {
 		BEGIN_MSG_MAP_EX(CPaneList)
 			MSG_WM_NCHITTEST(OnNcHitTest)
 			MSG_WM_ERASEBKGND(OnEraseBkgnd)
+			NOTIFY_CODE_HANDLER_EX(HDN_BEGINTRACKW, OnHeaderTrackStart)
 			NOTIFY_CODE_HANDLER_EX(HDN_ENDTRACKW, OnHeaderResized)
 			NOTIFY_CODE_HANDLER_EX(HDN_DIVIDERDBLCLICKW, OnHeaderResized)
 			NOTIFY_CODE_HANDLER_EX(NM_CUSTOMDRAW, OnHeaderDraw)
@@ -46,11 +47,26 @@ namespace fb {
 		BOOL OnEraseBkgnd(CDCHandle) { return TRUE; }
 		void OnFocusIn(CWindow) { if (focusChanged) focusChanged(true); SetMsgHandled(FALSE); }
 		void OnFocusOut(CWindow) { if (focusChanged) focusChanged(false); SetMsgHandled(FALSE); }
+		// A width is only saved when a drag that really started on the divider (or a double-click) ends.
+		// Wine's header can end a "drag" on a plain click near a divider; the host then sees an unchanged
+		// width and saves nothing, so the column keeps sharing the pane's width.
+		LRESULT OnHeaderTrackStart(LPNMHDR hdr) {
+			m_trackColumn = reinterpret_cast<LPNMHEADER>(hdr)->iItem;
+			m_trackWidth = m_trackColumn >= 0 ? GetHeaderItemWidth(m_trackColumn) : -1;
+			SetMsgHandled(FALSE);
+			return 0;
+		}
 		LRESULT OnHeaderResized(LPNMHDR hdr) {
-			if (columnResized) columnResized(reinterpret_cast<LPNMHEADER>(hdr)->iItem);
+			const auto* nm = reinterpret_cast<LPNMHEADER>(hdr);
+			int before = -1;
+			if (hdr->code == HDN_DIVIDERDBLCLICKW) before = nm->iItem >= 0 ? GetHeaderItemWidth(nm->iItem) : -1;
+			else if (nm->iItem == m_trackColumn) before = m_trackWidth;
+			m_trackColumn = -1;
+			if (columnResized && before >= 0) columnResized(nm->iItem, before);
 			SetMsgHandled(FALSE);   // libPPUI still applies the change
 			return 0;
 		}
+		int m_trackColumn = -1, m_trackWidth = -1;
 		void RenderMarkup(const pfc::string8& text, size_t subItem, const CRect& rc, CDCHandle dc, bool selected);
 		void OnMButtonDown(UINT flags, CPoint pt);
 		// Type-to-find, done here instead of by libPPUI: the summary item is skipped, and the time between

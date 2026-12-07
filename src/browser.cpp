@@ -637,7 +637,7 @@ namespace fb {
 				pane.list->isSplitterZone = [this](CPoint pt) { return InSplitterZone(pt); };
 				pane.list->focusChanged = [this, i](bool got) { OnPaneFocus(i, got); };
 				CPaneList* list = pane.list.get();
-				pane.list->columnResized = [this, list](int col) { if (col >= 0) PostMessage(WM_FB_COLUMN_RESIZED, (WPARAM)col, (LPARAM)list); };
+				pane.list->columnResized = [this, list](int col, int before) { if (col >= 0) PostMessage(WM_FB_COLUMN_RESIZED, MAKEWPARAM(col, std::min(before, 0xFFFF)), (LPARAM)list); };
 				pane.list->columnDragged = [this, i](size_t from, size_t to) { PostMessage(WM_FB_COLUMN_DRAGGED, (WPARAM)i, MAKELPARAM(from, to)); };
 				pane.list->middleClick = [this, i](size_t row) { return OnPaneMiddleClick(i, row); };
 				pane.list->isSummary = [this, i](size_t row) { return IsSummaryRow(i, row); };
@@ -688,8 +688,8 @@ namespace fb {
 		else {
 			list.InitializeHeaderCtrl(HDS_FULLDRAG | HDS_BUTTONS | HDS_DRAGDROP);   // HDS_BUTTONS: without it the header sends no clicks; HDS_DRAGDROP: titles can be dragged to reorder the columns
 			// libPPUI gives the header the list's WM_GETFONT, which is nothing (the default Windows font, too
-			// small): use the font from Preferences, like the playlist's column titles
-			list.SetHeaderFont(m_callback->query_font_ex(ui_font_lists));
+			// small): use the Default font from Preferences, like the playlist's column titles
+			list.SetHeaderFont(m_callback->query_font_ex(ui_font_default));
 		}
 		for (size_t c = 0; c < cols.size(); ++c) {
 			uint32_t w = 100;
@@ -723,10 +723,10 @@ namespace fb {
 		SetSearchMargin();   // a new font resets the edit's margins
 		for (size_t i = 0; i < m_panes.size(); ++i) {
 			auto& p = m_panes[i];
-			if (p.list) { p.list->SetFont(listFont); p.list->SetHeaderFont(listFont); UpdateColumns(i); }
+			if (p.list) { p.list->SetFont(listFont); p.list->SetHeaderFont(uiFont); UpdateColumns(i); }
 			if (p.grid) {
 				p.grid->SetFont(listFont);
-				p.grid->SetHeaderFont(listFont);   // column titles in the list font, like the playlist's header
+				p.grid->SetHeaderFont(uiFont);   // column titles in the Default font, like the playlist's header
 			}
 		}
 		CClientDC dc(*this);
@@ -868,6 +868,9 @@ namespace fb {
 			if (search) {
 				// a drop-down combo's window rect is its closed (edit) height, whatever height it is given
 				CRect cr; m_search.GetWindowRect(cr);
+				// Last item on the bar: the box reaches the toolbar's right frame line and draws its own
+				// border over it, so the drop-down arrow sits under the panes' scrollbar arrows.
+				if (right == bar.right) right = m_toolbarRect.right;
 				place(m_search, x, bar.top + (bar.Height() - cr.Height()) / 2, std::max(40, right - x), SearchDropHeight(bar.Height()));
 			}
 			EndDeferWindowPos(tb);
@@ -949,13 +952,15 @@ namespace fb {
 		return 0;
 	}
 
-	LRESULT CFacetBrowser::OnColumnResized(UINT, WPARAM col, LPARAM list) {
+	LRESULT CFacetBrowser::OnColumnResized(UINT, WPARAM wp, LPARAM list) {
 		const size_t i = PaneIndex(reinterpret_cast<const void*>(list));
 		if (i >= m_panes.size() || !m_panes[i].list) return 0;
+		const int col = LOWORD(wp), before = HIWORD(wp);
 		auto& pc = m_cfg.panes[i];
 		const pfc::string8 key = WidthKey(pc, m_panes[i].spec, (size_t)col);
 		if (key.is_empty()) return 0;
-		const int px = m_panes[i].list->GetHeaderItemWidth((int)col);
+		const int px = m_panes[i].list->GetHeaderItemWidth(col);
+		if (px == before) return 0;   // a click on the divider that didn't change the width: keep sharing the pane's width
 		const uint32_t w = (uint32_t)std::max(1, MulDiv(px, 96, m_panes[i].list->GetDPI().cx));
 		bool found = false;
 		for (auto& e : pc.widths) if (e.first == key) { e.second = w; found = true; }
