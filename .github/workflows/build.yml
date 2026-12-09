@@ -11,25 +11,6 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build
-        shell: cmd
-        run: build.cmd
-      - uses: actions/upload-artifact@v4
-        with:
-          name: foo_facet_browser
-          path: dist/foo_facet_brow# Save as .github/workflows/build.yml in your fork of facet-browser.
-# Builds the 32-bit + 64-bit component with Visual Studio on GitHub's servers.
-name: Build component
-
-on:
-  workflow_dispatch:   # adds a "Run workflow" button on the Actions tab
-  push:
-
-jobs:
-  build:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
 
       # The runner's Visual Studio has no ATL, which the foobar2000 SDK and WTL need (atlbase.h)
       - name: Install ATL
@@ -54,4 +35,3 @@ jobs:
         with:
           name: foo_facet_browser
           path: dist/foo_facet_browser.fb2k-component
-ser.fb2k-component
