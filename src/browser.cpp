@@ -1720,8 +1720,8 @@ namespace fb {
 	}
 
 	static bool actionRunsOnSelect(Action a) {
-		// creating a playlist on every click would flood the playlist tabs
-		return a != Action::SendToNew && a != Action::SendToNewAutoplaylist;
+		// Play likewise: a single click only selects, a double-click plays
+		return a != Action::SendToNew && a != Action::SendToNewAutoplaylist && a != Action::Play;
 	}
 
 	void CFacetBrowser::OnPaneSelectionChanged(size_t i) {
