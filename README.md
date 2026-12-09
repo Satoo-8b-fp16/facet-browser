@@ -1,3 +1,6 @@
+> **Modified fork.** This is an unofficial fork of [Facet Browser](https://github.com/faljanubi/facet-browser) by Faris Aljanubi. It adds a **Play** action that plays the picked album from the active playlist, as if you double-clicked its first track there, without changing any playlist. All credit for the original goes to the original author. Licensed under GPL-3.0 like the original.
+
+
 # Facet Browser for foobar2000
 
 **Version 1.3.4** · Created by **Faris Aljanubi** · Licence: [GPL-3.0](LICENSE) · **[Documentation](https://faljanubi.github.io/facet-browser/)**
