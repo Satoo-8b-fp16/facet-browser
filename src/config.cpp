@@ -91,7 +91,7 @@ namespace fb {
 		case Action::SendToNewAutoplaylist: return "Creates an autoplaylist based on selected items.";
 		case Action::AddToSelection: return "Adds selected items to the selection playlist.";
 		case Action::AddToCurrent: return "Adds selected items to active playlist.";
-		case Action::Play: return "Plays the selected items without changing any playlist (uses the playback queue).";
+		case Action::Play: return "Plays the selected items from the active playlist, as if you double-clicked their first track there. Changes no playlist.";
 		default: return "";
 		}
 	}
