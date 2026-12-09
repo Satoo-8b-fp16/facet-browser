@@ -17,4 +17,41 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: foo_facet_browser
+          path: dist/foo_facet_brow# Save as .github/workflows/build.yml in your fork of facet-browser.
+# Builds the 32-bit + 64-bit component with Visual Studio on GitHub's servers.
+name: Build component
+
+on:
+  workflow_dispatch:   # adds a "Run workflow" button on the Actions tab
+  push:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # The runner's Visual Studio has no ATL, which the foobar2000 SDK and WTL need (atlbase.h)
+      - name: Install ATL
+        shell: pwsh
+        run: |
+          $installer = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer"
+          $vsPath = & "$installer\vswhere.exe" -latest -products * -property installationPath
+          Write-Host "Visual Studio is at: $vsPath"
+          $args = @('modify', '--installPath', "`"$vsPath`"",
+                    '--add', 'Microsoft.VisualStudio.Component.VC.ATL',
+                    '--quiet', '--norestart', '--nocache')
+          $p = Start-Process -FilePath "$installer\setup.exe" -ArgumentList $args -Wait -PassThru
+          Write-Host "Installer exit code: $($p.ExitCode)"
+          if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { exit $p.ExitCode }
+          Get-ChildItem "$vsPath\VC\Tools\MSVC\*\atlmfc\include\atlbase.h" | Select-Object -ExpandProperty FullName
+
+      - name: Build
+        shell: cmd
+        run: build.cmd
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: foo_facet_browser
           path: dist/foo_facet_browser.fb2k-component
+ser.fb2k-component
