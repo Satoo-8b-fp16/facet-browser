@@ -367,7 +367,7 @@ namespace fb {
 		void OnPaneTypedSelection(size_t i);
 		size_t m_typedPane = SIZE_MAX;     // pane whose typed selection hasn't been applied yet
 		void FlushTypedSelection();
-		void PlayFrom(size_t playlist, size_t item);
+		void PlayFrom(size_t playlist, size_t item, const pfc::bit_array* keepSelected = nullptr);
 		bool m_selectActionPending = false;
 		void RunAction(Action a, metadb_handle_list tracks, size_t pane);
 		void SortTracks(metadb_handle_list& tracks);
