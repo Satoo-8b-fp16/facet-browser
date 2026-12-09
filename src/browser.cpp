@@ -2906,9 +2906,29 @@ namespace fb {
 			break;
 		}
 		case Action::Play: {
-			// Plays the items through the playback queue, so no playlist is created, cleared or
-			// added to. The queue is replaced by the items, so repeated double-clicks don't stack up.
+			// Like double-clicking the album's first track in the active playlist: finds the first track
+			// of the picked items (in the order shown) that is in the active playlist and plays from there.
+			// No playlist is created, cleared or added to.
 			if (tracks.get_count() == 0) break;
+			const size_t pl = pm->get_active_playlist();
+			if (pl != pfc_infinite) {
+				std::map<const metadb_handle*, size_t> rank;   // position of each picked track in the order shown
+				for (size_t k = 0; k < tracks.get_count(); ++k) rank.emplace(tracks[k].get_ptr(), k);
+				metadb_handle_list items;
+				pm->playlist_get_all_items(pl, items);
+				size_t bestRank = SIZE_MAX, bestItem = SIZE_MAX;
+				for (size_t i = 0; i < items.get_count(); ++i) {
+					auto it = rank.find(items[i].get_ptr());
+					if (it != rank.end() && it->second < bestRank) {
+						bestRank = it->second;
+						bestItem = i;
+						if (bestRank == 0) break;   // the album's first track
+					}
+				}
+				if (bestItem != SIZE_MAX) { PlayFrom(pl, bestItem); break; }
+			}
+			// None of the items is in the active playlist: play them through the playback queue instead,
+			// which still leaves every playlist as it is.
 			pm->queue_flush();
 			for (size_t k = 0; k < tracks.get_count(); ++k) pm->queue_add_item(tracks[k]);
 			playback_control::get()->start(playback_control::track_command_next);
