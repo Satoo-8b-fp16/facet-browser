@@ -2812,15 +2812,19 @@ namespace fb {
 		return true;
 	}
 
-	void CFacetBrowser::PlayFrom(size_t playlist, size_t item) {
+	void CFacetBrowser::PlayFrom(size_t playlist, size_t item, const pfc::bit_array* keepSelected) {
 		auto pm = playlist_manager::get();
 		pm->set_active_playlist(playlist);
-		pm->playlist_clear_selection(playlist);
-		pm->playlist_set_selection_single(playlist, item, true);
+		if (keepSelected) {
+			pm->playlist_set_selection(playlist, pfc::bit_array_true(), *keepSelected);
+		} else {
+			pm->playlist_clear_selection(playlist);
+			pm->playlist_set_selection_single(playlist, item, true);
+		}
 		pm->playlist_set_focus_item(playlist, item);
 		pm->set_playing_playlist(playlist);
 		playback_control::get()->start(playback_control::track_command_settrack);
-	}
+}
 
 	void CFacetBrowser::RunAction(Action a, metadb_handle_list tracks, size_t pane) {
 		SortTracks(tracks);
@@ -2916,16 +2920,18 @@ namespace fb {
 				for (size_t k = 0; k < tracks.get_count(); ++k) rank.emplace(tracks[k].get_ptr(), k);
 				metadb_handle_list items;
 				pm->playlist_get_all_items(pl, items);
+				pfc::bit_array_bittable picked(items.get_count());   // the picked tracks' entries in the playlist
 				size_t bestRank = SIZE_MAX, bestItem = SIZE_MAX;
 				for (size_t i = 0; i < items.get_count(); ++i) {
 					auto it = rank.find(items[i].get_ptr());
-					if (it != rank.end() && it->second < bestRank) {
+					if (it == rank.end()) continue;
+					picked.set(i, true);
+					if (it->second < bestRank) {
 						bestRank = it->second;
 						bestItem = i;
-						if (bestRank == 0) break;   // the album's first track
 					}
 				}
-				if (bestItem != SIZE_MAX) { PlayFrom(pl, bestItem); break; }
+				if (bestItem != SIZE_MAX) { PlayFrom(pl, bestItem, &picked); break; }
 			}
 			// None of the items is in the active playlist: play them through the playback queue instead,
 			// which still leaves every playlist as it is.
