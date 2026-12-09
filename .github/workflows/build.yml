@@ -8,24 +8,37 @@ on:
 
 jobs:
   build:
-    runs-on: windows-latest
+    # The project is pinned to the Visual Studio 2022 compiler (v143), so use the VS 2022 image
+    runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
 
-      # The runner's Visual Studio has no ATL, which the foobar2000 SDK and WTL need (atlbase.h)
-      - name: Install ATL
+      - name: Check ATL (needed by the foobar2000 SDK and WTL)
         shell: pwsh
         run: |
           $installer = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer"
+          Write-Host "--- Visual Studio instances ---"
+          & "$installer\vswhere.exe" -all -products * -format text -property installationPath,installationVersion,displayName
           $vsPath = & "$installer\vswhere.exe" -latest -products * -property installationPath
-          Write-Host "Visual Studio is at: $vsPath"
-          $args = @('modify', '--installPath', "`"$vsPath`"",
-                    '--add', 'Microsoft.VisualStudio.Component.VC.ATL',
-                    '--quiet', '--norestart', '--nocache')
-          $p = Start-Process -FilePath "$installer\setup.exe" -ArgumentList $args -Wait -PassThru
-          Write-Host "Installer exit code: $($p.ExitCode)"
-          if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { exit $p.ExitCode }
-          Get-ChildItem "$vsPath\VC\Tools\MSVC\*\atlmfc\include\atlbase.h" | Select-Object -ExpandProperty FullName
+          Write-Host "--- MSVC toolsets in $vsPath (and whether each has ATL) ---"
+          Get-ChildItem "$vsPath\VC\Tools\MSVC" | ForEach-Object {
+            $atl = Test-Path (Join-Path $_.FullName "atlmfc\include\atlbase.h")
+            Write-Host ("{0}  ATL: {1}" -f $_.Name, $atl)
+          }
+          $found = Get-ChildItem "$vsPath\VC\Tools\MSVC\*\atlmfc\include\atlbase.h" -ErrorAction SilentlyContinue
+          if (-not $found) {
+            Write-Host "ATL missing, installing it..."
+            $args = @('modify', '--installPath', "`"$vsPath`"",
+                      '--add', 'Microsoft.VisualStudio.Component.VC.ATL',
+                      '--quiet', '--norestart', '--nocache')
+            $p = Start-Process -FilePath "$installer\setup.exe" -ArgumentList $args -Wait -PassThru
+            Write-Host "Installer exit code: $($p.ExitCode)"
+            if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { exit $p.ExitCode }
+            Get-ChildItem "$vsPath\VC\Tools\MSVC\*\atlmfc\include\atlbase.h" | Select-Object -ExpandProperty FullName
+          } else {
+            Write-Host "ATL found:"
+            $found | Select-Object -ExpandProperty FullName
+          }
 
       - name: Build
         shell: cmd
