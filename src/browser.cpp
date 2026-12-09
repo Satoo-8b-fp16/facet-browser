@@ -2905,6 +2905,15 @@ namespace fb {
 			pm->playlist_add_items(idx, tracks, pfc::bit_array_false());
 			break;
 		}
+		case Action::Play: {
+			// Plays the items through the playback queue, so no playlist is created, cleared or
+			// added to. The queue is replaced by the items, so repeated double-clicks don't stack up.
+			if (tracks.get_count() == 0) break;
+			pm->queue_flush();
+			for (size_t k = 0; k < tracks.get_count(); ++k) pm->queue_add_item(tracks[k]);
+			playback_control::get()->start(playback_control::track_command_next);
+			break;
+		}
 		default: break;
 		}
 	}
