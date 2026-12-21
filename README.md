@@ -6,7 +6,7 @@
 >
 > ~~For the official, maintained version, use the original: https://github.com/faljanubi/facet-browser. All credit for Facet Browser goes to its original author. Licensed under GPL-3.0 like the original.~~
 
-> Update (2026-12-19): The Play action is now part of the original Facet Browser as of version 1.3.5, so this fork is no longer needed for it. Use the original ![original](https://github.com/faljanubi/facet-browser).
+> Update (2026-12-19): The Play action is now part of the original Facet Browser as of version 1.3.5, so this fork is no longer needed for it. Use the ![original](https://github.com/faljanubi/facet-browser).
 ---
 
 
